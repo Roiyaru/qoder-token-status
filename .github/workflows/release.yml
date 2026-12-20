@@ -1,0 +1,57 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Resolve version and verify package
+        id: meta
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          ZIP="dist/qoder-token-status-${VERSION}.zip"
+          if [ ! -f "$ZIP" ]; then
+            echo "Missing $ZIP in repository" >&2
+            exit 1
+          fi
+          MANIFEST_VERSION="$(node -p "require('./.qoder-plugin/plugin.json').version")"
+          if [ "$MANIFEST_VERSION" != "$VERSION" ]; then
+            echo "Manifest version $MANIFEST_VERSION != tag $VERSION" >&2
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "zip=$ZIP" >> "$GITHUB_OUTPUT"
+          echo "sha256=$(sha256sum "$ZIP" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          ZIP: ${{ steps.meta.outputs.zip }}
+          SHA256: ${{ steps.meta.outputs.sha256 }}
+        run: |
+          cat > release-notes.md <<EOF
+          ## Qoder Token 状态栏 v${VERSION}
+
+          主界面底部自适应叠加条（Windows）、即时悬停说明、跟随当前查看会话；全程本地只读、无云端依赖。
+
+          ### 安装 / Install
+          下载下方 \`qoder-token-status-${VERSION}.zip\`，在 Qoder CN 的扩展 / 插件管理中以本地插件 ZIP 导入并启用，然后重载插件或重启 Qoder。
+
+          - SHA-256: \`${SHA256}\`
+          - 说明文档 / Docs: https://github.com/${{ github.repository }}#readme
+          EOF
+          gh release create "v${VERSION}" "$ZIP" \
+            --title "v${VERSION} · Token 状态栏" \
+            --notes-file release-notes.md \
+            --verify-tag
