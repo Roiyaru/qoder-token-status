@@ -227,6 +227,8 @@ $script:RowCenterDip = 32.5
 $script:FontFactor = 1.0
 $script:CalibNext = [DateTime]::MinValue
 $script:CalibLogs = 0
+$script:CalibPending = $null
+$script:TitleMatched = $false
 $script:LastGeomKey = ""
 $script:DisplayedTitle = $null
 $script:HoverLogs = 0
@@ -557,6 +559,8 @@ function Refresh-Stats {
     $wc.Encoding = [System.Text.Encoding]::UTF8
     $json = $wc.DownloadString($url) | ConvertFrom-Json
     $wc.Dispose()
+    $serverTitle = if ($json.title) { ([string]$json.title).Trim() } else { "" }
+    $script:TitleMatched = [bool]($title -and $serverTitle -and $title.Trim() -eq $serverTitle)
     $script:FailCount = 0
     Apply-Stats $json
     Update-Position
@@ -623,8 +627,9 @@ function Get-FooterCalibration {
   $centerOffsetPx = ($stripBottomDip + $stripHeightDip) * $scale - $centerY
   $centerDip = $centerOffsetPx / $scale
   $heightDip = $bandHeight / $scale
-  if ($centerDip -lt 10 -or $centerDip -gt 80) { return $null }
-  if ($heightDip -lt 7 -or $heightDip -gt 32) { return $null }
+  # 聊天页脚行的合理范围（排除设置页等非聊天页面的底部内容块）
+  if ($centerDip -lt 20 -or $centerDip -gt 46) { return $null }
+  if ($heightDip -lt 9 -or $heightDip -gt 19.5) { return $null }
   # 量化高度，避免 1px 抖动引起缩放反复变化；基准 13 DIP 文字带高约 12.8 DIP
   $quantized = [Math]::Round($heightDip * 2.0) / 2.0
   $factor = $quantized / 13.0
@@ -704,8 +709,8 @@ function Update-Position {
 
   if ($script:HasStats -and $script:FailCount -lt 3) {
     Show-Overlay
-    # 可见且主窗口在前台时周期性校准行位置与缩放（气泡显示时不采样，避免干扰）
-    if ([DateTime]::Now -ge $script:CalibNext -and -not $script:TipShown -and [QtsNative]::GetForegroundWindow() -eq $script:QoderHwnd) {
+    # 仅在与已识别会话页匹配、主窗口在前台且气泡未显示时校准行位置与缩放（避免设置页等非聊天页面干扰）
+    if ([DateTime]::Now -ge $script:CalibNext -and $script:TitleMatched -and -not $script:TipShown -and [QtsNative]::GetForegroundWindow() -eq $script:QoderHwnd) {
       $cal = $null
       try { $cal = Get-FooterCalibration } catch {
         $cal = $null
@@ -716,9 +721,21 @@ function Update-Position {
           $script:CalibLogs++
           Write-Dbg ("calib detected: rowCenterDip={0:0.0} bandDip={1:0.0} fontFactor={2:0.00} peak={3:0}" -f $cal.RowCenterDip, $cal.BandDip, $cal.FontFactor, $cal.Peak)
         }
-        Apply-Calibration $cal
-        $script:CalibNext = [DateTime]::Now.AddSeconds(15)
+        $nearCurrent = ([Math]::Abs($cal.RowCenterDip - $script:RowCenterDip) -le 0.3) -and ([Math]::Abs($cal.FontFactor - $script:FontFactor) -le 0.04)
+        if ($nearCurrent) {
+          $script:CalibPending = $null
+          $script:CalibNext = [DateTime]::Now.AddSeconds(15)
+        } elseif ($script:CalibPending -ne $null -and [Math]::Abs($cal.RowCenterDip - $script:CalibPending.RowCenterDip) -le 1.5 -and [Math]::Abs($cal.FontFactor - $script:CalibPending.FontFactor) -le 0.01) {
+          # 连续两次测量一致才应用，过滤页面切换/弹层等瞬时干扰
+          Apply-Calibration $cal
+          $script:CalibPending = $null
+          $script:CalibNext = [DateTime]::Now.AddSeconds(15)
+        } else {
+          $script:CalibPending = $cal
+          $script:CalibNext = [DateTime]::Now.AddMilliseconds(1500)
+        }
       } else {
+        $script:CalibPending = $null
         $script:CalibNext = [DateTime]::Now.AddSeconds(4)
       }
     }

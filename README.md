@@ -9,7 +9,7 @@
 [简体中文](README.md) · [English](README.en.md)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-0.5.1-blue.svg)](dist/qoder-token-status-0.5.1.zip)
+[![Version](https://img.shields.io/badge/version-0.5.2-blue.svg)](dist/qoder-token-status-0.5.2.zip)
 [![Platform](https://img.shields.io/badge/Qoder%20CN-Desktop%20%C2%B7%20Windows-lightgrey.svg)](#兼容性与已知限制)
 [![Local only](https://img.shields.io/badge/network-localhost%20only-success.svg)](#隐私与网络)
 
@@ -75,7 +75,7 @@
 
 ### 方式一：直接导入安装包（推荐）
 
-1. 下载 [`dist/qoder-token-status-0.5.1.zip`](dist/qoder-token-status-0.5.1.zip)。
+1. 下载 [`dist/qoder-token-status-0.5.2.zip`](dist/qoder-token-status-0.5.2.zip)。
 2. 在 Qoder CN 的扩展 / 插件管理中以**本地插件 ZIP** 导入并启用（或通过 Qoder 设置中的本地插件安装能力导入）。
 3. 重启 Qoder 或在 Extensions 视图重载插件，主界面底部状态条会自动出现。
 
@@ -209,7 +209,7 @@ npm run smoke   # 冒烟测试：MCP 协议、工具参数、图标 data URL、�
 叠加条每 2 秒刷新一次，切换后最多 2 秒同步到新会话。
 
 **为什么 tok/s 和缓存命中是估算值？**
-Qoder 0.5.12+ 的会话转录不再写入 `usage` token 明细，插件在本地按内容估算输出 token 与缓存命中；已完成轮次的累计 token 使用应用数据库的真实 `turn_total_tokens`。
+Qoder 0.5.22+ 的会话转录不再写入 `usage` token 明细，插件在本地按内容估算输出 token 与缓存命中；已完成轮次的累计 token 使用应用数据库的真实 `turn_total_tokens`。
 
 **会影响 Qoder 本身吗？**
 不会。插件不修改 Qoder 安装文件与数据库，只读本机数据；叠加条是独立的附属窗口，鼠标穿透且不抢焦点。

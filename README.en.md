@@ -9,7 +9,7 @@
 [简体中文](README.md) · English
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-0.5.1-blue.svg)](dist/qoder-token-status-0.5.1.zip)
+[![Version](https://img.shields.io/badge/version-0.5.2-blue.svg)](dist/qoder-token-status-0.5.2.zip)
 [![Platform](https://img.shields.io/badge/Qoder%20CN-Desktop%20%C2%B7%20Windows-lightgrey.svg)](#compatibility-and-limitations)
 [![Local only](https://img.shields.io/badge/network-localhost%20only-success.svg)](#privacy-and-network)
 
@@ -75,7 +75,7 @@
 
 ### Option 1: Import the release ZIP (recommended)
 
-1. Download [`dist/qoder-token-status-0.5.1.zip`](dist/qoder-token-status-0.5.1.zip).
+1. Download [`dist/qoder-token-status-0.5.2.zip`](dist/qoder-token-status-0.5.2.zip).
 2. In Qoder CN, import it as a **local plugin ZIP** in Extensions / plugin management and enable it.
 3. Reload plugins in the Extensions view (or restart Qoder). The bottom status bar appears automatically.
 
@@ -210,7 +210,7 @@ Make sure the plugin is enabled and reload plugins (or restart Qoder). Check `%T
 The overlay refreshes every 2 seconds, so it syncs to the newly viewed session within 2 seconds.
 
 **Why are tok/s and cache hit estimated?**
-Qoder 0.5.12+ no longer writes `usage` token details into session transcripts, so the plugin estimates output tokens and cache hits locally from content. Completed turns use the real `turn_total_tokens` from the app database.
+Qoder 0.5.22+ no longer writes `usage` token details into session transcripts, so the plugin estimates output tokens and cache hits locally from content. Completed turns use the real `turn_total_tokens` from the app database.
 
 **Does it affect Qoder itself?**
 No. It never modifies Qoder installation files or databases and only reads local data. The overlay is a separate owned window that is click-through and never takes focus.
