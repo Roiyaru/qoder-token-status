@@ -4,6 +4,7 @@ on:
   push:
     tags:
       - "v*"
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -13,23 +14,21 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
+        with:
+          ref: main
 
       - name: Resolve version and verify package
         id: meta
         run: |
-          VERSION="${GITHUB_REF_NAME#v}"
+          VERSION="$(node -p "JSON.parse(require('fs').readFileSync('.qoder-plugin/plugin.json','utf8')).version")"
           ZIP="dist/qoder-token-status-${VERSION}.zip"
           if [ ! -f "$ZIP" ]; then
             echo "Missing $ZIP in repository" >&2
             exit 1
           fi
-          MANIFEST_VERSION="$(node -p "require('./.qoder-plugin/plugin.json').version")"
-          if [ "$MANIFEST_VERSION" != "$VERSION" ]; then
-            echo "Manifest version $MANIFEST_VERSION != tag $VERSION" >&2
-            exit 1
-          fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=v${VERSION}" >> "$GITHUB_OUTPUT"
           echo "zip=$ZIP" >> "$GITHUB_OUTPUT"
           echo "sha256=$(sha256sum "$ZIP" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
 
@@ -37,6 +36,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.meta.outputs.version }}
+          TAG: ${{ steps.meta.outputs.tag }}
           ZIP: ${{ steps.meta.outputs.zip }}
           SHA256: ${{ steps.meta.outputs.sha256 }}
         run: |
@@ -51,7 +51,12 @@ jobs:
           - SHA-256: \`${SHA256}\`
           - 说明文档 / Docs: https://github.com/${{ github.repository }}#readme
           EOF
-          gh release create "v${VERSION}" "$ZIP" \
-            --title "v${VERSION} · Token 状态栏" \
-            --notes-file release-notes.md \
-            --verify-tag
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$ZIP" --clobber
+            gh release edit "$TAG" --title "v${VERSION} · Token 状态栏" --notes-file release-notes.md
+          else
+            gh release create "$TAG" "$ZIP" \
+              --title "v${VERSION} · Token 状态栏" \
+              --notes-file release-notes.md \
+              --target "$GITHUB_SHA"
+          fi
