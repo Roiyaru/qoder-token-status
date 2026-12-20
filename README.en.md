@@ -9,7 +9,7 @@
 [简体中文](README.md) · English
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-0.4.1-blue.svg)](dist/qoder-token-status-0.4.1.zip)
+[![Version](https://img.shields.io/badge/version-0.5.1-blue.svg)](dist/qoder-token-status-0.5.1.zip)
 [![Platform](https://img.shields.io/badge/Qoder%20CN-Desktop%20%C2%B7%20Windows-lightgrey.svg)](#compatibility-and-limitations)
 [![Local only](https://img.shields.io/badge/network-localhost%20only-success.svg)](#privacy-and-network)
 
@@ -69,13 +69,13 @@
 
 ### Requirements
 
-- **Qoder CN Desktop** (Windows 10/11; verified on 0.6.11). The overlay uses built-in Windows PowerShell 5.1 + WPF.
+- **Qoder CN Desktop** (Windows 10/11; verified on 0.6.11). The overlay prefers **PowerShell 7** (`pwsh`, recommended, uses the WPF desktop runtime) and automatically falls back to built-in **Windows PowerShell 5.1** when PowerShell 7 is not installed.
 - macOS / Linux: the MCP App page and skill work, while the bottom overlay is skipped (Windows only).
 - Node.js ≥ 22: the plugin uses Qoder's bundled runtime `${QODER_NODE_RUNTIME}` via `.mcp.json`; no extra dependencies are required.
 
 ### Option 1: Import the release ZIP (recommended)
 
-1. Download [`dist/qoder-token-status-0.4.1.zip`](dist/qoder-token-status-0.4.1.zip).
+1. Download [`dist/qoder-token-status-0.5.1.zip`](dist/qoder-token-status-0.5.1.zip).
 2. In Qoder CN, import it as a **local plugin ZIP** in Extensions / plugin management and enable it.
 3. Reload plugins in the Extensions view (or restart Qoder). The bottom status bar appears automatically.
 
@@ -126,6 +126,7 @@ Import the resulting ZIP as in Option 1.
 - **Sidebar "More"**: choose `Token 状态栏` to open it in an independent view.
 - **Session right-hand app menu**: choose `会话 Token` to open it beside the conversation.
 - **Temporarily disable the overlay**: set `QODER_TOKEN_STATUS_NO_OVERLAY=1` before the plugin server starts; or set `QODER_TOKEN_STATUS_PORT` to change the base loopback port (default `47821`).
+- **Choose/disable PowerShell 7**: `QODER_TOKEN_STATUS_PWSH=<full path to pwsh.exe>` forces a specific PowerShell 7 binary; `QODER_TOKEN_STATUS_NO_PWSH=1` forces Windows PowerShell 5.1.
 - Overlay diagnostic log: `%TEMP%\qoder-token-status-overlay.log` (auto-truncated, ≤256 KB).
 
 ## How it works
@@ -138,7 +139,7 @@ Qoder CN Desktop
 │   ├─ Local metrics: server/stats.mjs (transcript parsing + app database)
 │   └─ Loopback HTTP: 127.0.0.1:47821 /stats?title=… (local only, no CORS headers)
 ├─ MCP App page (app/status.html + status.js) ── inline card / sidebar views, polls every 2s
-└─ Main-window overlay (overlay/overlay.ps1, Windows WPF)
+└─ Main-window overlay (overlay/overlay.ps1, Windows WPF, PowerShell 7 preferred / 5.1 fallback)
     ├─ Reads the header session title via UI Automation → /stats?title=…
     ├─ Pixel calibration: captures the bottom strip, detects native footer row position/height → row offset & scale
     └─ Transparent, click-through owned window; instant hover tooltips
@@ -153,7 +154,7 @@ server/index.mjs            MCP server + 127.0.0.1 /stats endpoint + overlay spa
 server/stats.mjs            Local read-only parsing & metrics (transcript JSONL + main.sqlite)
 app/status.html             Status bar page markup and inline styles (no external resources)
 app/status.js               MCP App page protocol, rendering and polling
-overlay/overlay.ps1         Main-window bottom overlay (WPF / UI Automation / adaptive calibration / tooltips)
+overlay/overlay.ps1         Main-window bottom overlay (WPF / UI Automation / adaptive calibration / tooltips; PS 7 & 5.1 compatible)
 assets/icon-*.png           Plugin icons (64 / 128 / 256 / 512; 256 is embedded for entrypoint tools)
 skills/token-status/        Skill instructions (triggers and data definitions)
 commands/token-status.md    /token-status command
@@ -183,8 +184,9 @@ dist/                       Importable plugin ZIP for the current release
 - The overlay matches sessions by title: duplicate titles resolve to the most recently updated session; unnamed new sessions or non-chat pages fall back to the most recently active session.
 - `tok/s`, cache hit rate and the **in-progress turn's** token count are local estimates. Completed turns use real values recorded in the app database.
 - Context usage prefers the app database's live snapshot, whose refresh timing is controlled by Qoder, so it may briefly differ from the native progress bar on the right.
+- The overlay is verified on both PowerShell 7.7 (.NET 11) and Windows PowerShell 5.1; Windows PowerShell 5.1 is used automatically when PowerShell 7 is absent.
 - Depends on Qoder CN 0.6.x local transcript and database structures (verified on 0.6.11). If a future version changes them, the parser degrades gracefully (transcript-only estimates or placeholders) instead of crashing.
-- The overlay is launched by the plugin server as a single PowerShell process with `-ExecutionPolicy Bypass`; it does not change the system execution policy.
+- The overlay is launched by the plugin server as a single PowerShell process with `-ExecutionPolicy Bypass`, preferring PowerShell 7 (`pwsh`) and falling back to Windows PowerShell 5.1; it does not change the system execution policy.
 
 ## Development and testing
 
@@ -197,7 +199,7 @@ npm run smoke   # MCP protocol, tool validation, icon data URL, page handshake &
                 # and a network-boundary scan ensuring loopback-only URLs
 ```
 
-All smoke tests use a temporary synthetic fixture (fake transcript and empty app data directory) and never read real session data. Test environment variables: `QODER_TOKEN_STATUS_HOME`, `QODER_TOKEN_STATUS_APPDATA`, `QODER_TOKEN_STATUS_PORT`, `QODER_TOKEN_STATUS_NO_OVERLAY`.
+All smoke tests use a temporary synthetic fixture (fake transcript and empty app data directory) and never read real session data. Test/runtime environment variables: `QODER_TOKEN_STATUS_HOME`, `QODER_TOKEN_STATUS_APPDATA`, `QODER_TOKEN_STATUS_PORT`, `QODER_TOKEN_STATUS_NO_OVERLAY`, `QODER_TOKEN_STATUS_PWSH`, `QODER_TOKEN_STATUS_NO_PWSH`.
 
 ## FAQ
 

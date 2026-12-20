@@ -9,7 +9,7 @@
 [简体中文](README.md) · [English](README.en.md)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-0.4.1-blue.svg)](dist/qoder-token-status-0.4.1.zip)
+[![Version](https://img.shields.io/badge/version-0.5.1-blue.svg)](dist/qoder-token-status-0.5.1.zip)
 [![Platform](https://img.shields.io/badge/Qoder%20CN-Desktop%20%C2%B7%20Windows-lightgrey.svg)](#兼容性与已知限制)
 [![Local only](https://img.shields.io/badge/network-localhost%20only-success.svg)](#隐私与网络)
 
@@ -69,13 +69,13 @@
 
 ### 环境要求
 
-- **Qoder CN Desktop**（Windows 10/11；已在 0.6.11 上验证）。叠加条依赖 Windows PowerShell 5.1 与 WPF（系统自带）。
+- **Qoder CN Desktop**（Windows 10/11；已在 0.6.11 上验证）。叠加条优先使用 **PowerShell 7**（`pwsh`，推荐，需要 Windows 桌面运行时自带的 WPF），未安装时自动回退到系统自带的 **Windows PowerShell 5.1**。
 - macOS / Linux：MCP App 页面与技能可用，底部叠加条自动跳过（仅 Windows）。
 - Node.js ≥ 22：插件通过 `.mcp.json` 使用 Qoder 内置运行时 `${QODER_NODE_RUNTIME}`，无需额外安装依赖。
 
 ### 方式一：直接导入安装包（推荐）
 
-1. 下载 [`dist/qoder-token-status-0.4.1.zip`](dist/qoder-token-status-0.4.1.zip)。
+1. 下载 [`dist/qoder-token-status-0.5.1.zip`](dist/qoder-token-status-0.5.1.zip)。
 2. 在 Qoder CN 的扩展 / 插件管理中以**本地插件 ZIP** 导入并启用（或通过 Qoder 设置中的本地插件安装能力导入）。
 3. 重启 Qoder 或在 Extensions 视图重载插件，主界面底部状态条会自动出现。
 
@@ -126,6 +126,7 @@ Compress-Archive -Path .qoder-plugin, .mcp.json, package.json, README.md, LICENS
 - **侧栏“更多”**：选择 `Token 状态栏` 在独立视图打开。
 - **会话右侧应用菜单**：选择 `会话 Token` 在对话旁打开。
 - **临时关闭叠加条**：在插件服务启动前设置环境变量 `QODER_TOKEN_STATUS_NO_OVERLAY=1`；或设置 `QODER_TOKEN_STATUS_PORT` 更改本地端点起始端口（默认 `47821`）。
+- **指定/禁用 PowerShell 7**：`QODER_TOKEN_STATUS_PWSH=<pwsh.exe 完整路径>` 可显式指定 PowerShell 7；`QODER_TOKEN_STATUS_NO_PWSH=1` 强制使用 Windows PowerShell 5.1。
 - 叠加条排查日志：`%TEMP%\qoder-token-status-overlay.log`（自动截断，≤256 KB）。
 
 ## 实现原理
@@ -138,7 +139,7 @@ Qoder CN Desktop
 │   ├─ 本地统计：server/stats.mjs（转录解析 + 应用数据库）
 │   └─ 回环 HTTP：127.0.0.1:47821 /stats?title=…（仅本机，无 CORS 头）
 ├─ MCP App 页面（app/status.html + status.js）── 内联卡片 / 侧栏视图，每 2 秒轮询
-└─ 主界面叠加条（overlay/overlay.ps1，Windows WPF）
+└─ 主界面叠加条（overlay/overlay.ps1，Windows WPF，PowerShell 7 优先 / 5.1 回退）
     ├─ UI Automation 读取页头会话标题 → /stats?title=…
     ├─ 像素校准：截取底部条带检测原生页脚行位置/高度 → 校准行高与整体缩放
     └─ 透明、穿透、附属窗口；悬停气泡即时弹出
@@ -153,7 +154,7 @@ server/index.mjs            MCP 服务器 + 127.0.0.1 /stats 端点 + 叠加条�
 server/stats.mjs            本机只读数据解析与指标计算（转录 JSONL + main.sqlite）
 app/status.html             状态栏页面结构与内联样式（无外部资源）
 app/status.js               MCP App 页面协议、渲染与轮询
-overlay/overlay.ps1         主界面底部叠加条（WPF / UI Automation / 像素自适应校准 / 悬停气泡）
+overlay/overlay.ps1         主界面底部叠加条（WPF / UI Automation / 像素自适应校准 / 悬停气泡；兼容 PowerShell 7 与 5.1）
 assets/icon-*.png           插件图标（64 / 128 / 256 / 512；256 用于入口工具图标）
 skills/token-status/        技能说明（触发词与数据口径）
 commands/token-status.md    /token-status 命令
@@ -183,8 +184,9 @@ dist/                       可直接导入的插件 ZIP（随版本提供）
 - 叠加条通过会话标题匹配当前会话：同名会话取最近更新的一个；新建尚未命名的会话或停留在非会话页面时回退到最近活跃会话。
 - `tok/s`、`缓存命中率` 与 **进行中轮次** 的 token 为本地估算；完成一轮后以应用数据库记录的真实值为准。
 - 上下文占用优先显示应用数据库的实时快照，其刷新时机由 Qoder 决定，可能与右侧原生进度条存在短暂差异。
+- 叠加条在 PowerShell 7.7（.NET 11）与 Windows PowerShell 5.1 上均已验证；若系统没有 PowerShell 7 则自动使用 5.1。
 - 依赖 Qoder CN 0.6.x 的本机转录与数据库结构（已在 0.6.11 验证）；若未来版本调整结构，解析层会在缺字段/缺表时降级为仅转录估算或显示占位符，不会崩溃。
-- 叠加条由插件服务通过 `-ExecutionPolicy Bypass` 拉起单个 PowerShell 进程，不修改系统执行策略。
+- 叠加条由插件服务通过 `-ExecutionPolicy Bypass` 拉起单个 PowerShell 进程：优先 PowerShell 7（`pwsh`），未安装时回退 Windows PowerShell 5.1；不修改系统执行策略。
 
 ## 开发与测试
 
@@ -196,7 +198,7 @@ npm run smoke   # 冒烟测试：MCP 协议、工具参数、图标 data URL、�
                 # overlay.ps1 语法检查（Windows）以及“仅回环地址”的网络边界扫描
 ```
 
-冒烟测试全部使用临时合成夹具（虚拟转录与空应用数据目录），不读取真实会话数据。测试用环境变量：`QODER_TOKEN_STATUS_HOME`、`QODER_TOKEN_STATUS_APPDATA`、`QODER_TOKEN_STATUS_PORT`、`QODER_TOKEN_STATUS_NO_OVERLAY`。
+冒烟测试全部使用临时合成夹具（虚拟转录与空应用数据目录），不读取真实会话数据。测试用环境变量：`QODER_TOKEN_STATUS_HOME`、`QODER_TOKEN_STATUS_APPDATA`、`QODER_TOKEN_STATUS_PORT`、`QODER_TOKEN_STATUS_NO_OVERLAY`、`QODER_TOKEN_STATUS_PWSH`、`QODER_TOKEN_STATUS_NO_PWSH`。
 
 ## 常见问题
 

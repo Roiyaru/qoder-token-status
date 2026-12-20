@@ -1,7 +1,7 @@
 {
   "name": "qoder-token-status",
   "displayName": "Token 状态栏",
-  "version": "0.4.1",
+  "version": "0.5.1",
   "description": "在 Qoder 中实时显示当前会话的 token 状态栏：轮/步、tok/s、累计 token、缓存命中率与上下文占用；Windows 下同时在主界面底部中间显示同款自适应状态条，全程本地只读统计、无云端依赖。",
   "author": {
     "name": "Roiyaru"

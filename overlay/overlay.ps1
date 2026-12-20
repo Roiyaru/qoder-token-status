@@ -28,7 +28,7 @@ for ($i = 0; $i -lt 40 -and -not $acquired; $i++) {
   try { $acquired = $mutex.WaitOne(200) } catch [System.Threading.AbandonedMutexException] { $acquired = $true }
 }
 if (-not $acquired) { Write-Dbg "another overlay instance is active; exit"; exit 0 }
-Write-Dbg "overlay start port=$Port pid=$PID"
+Write-Dbg ("overlay start port=$Port pid=$PID ps=" + $PSVersionTable.PSVersion.ToString())
 
 # 在创建任何窗口前声明 Per-Monitor V2 DPI 感知：Win32 坐标统一为物理像素，
 # 文字按系统缩放原生渲染（清晰不模糊）。
@@ -229,6 +229,7 @@ $script:CalibNext = [DateTime]::MinValue
 $script:CalibLogs = 0
 $script:LastGeomKey = ""
 $script:DisplayedTitle = $null
+$script:HoverLogs = 0
 $script:TipCtxDetail = ""
 
 function New-IconPath([string]$data, [double]$strokeWidth) {
@@ -402,6 +403,7 @@ function Show-Tooltip {
   if (-not $script:TipShown -and $script:TooltipHwnd -ne [IntPtr]::Zero) {
     $tipWin.Visibility = [System.Windows.Visibility]::Visible
     $script:TipShown = $true
+    Write-Dbg "tooltip shown seg=$($script:HoverSeg)"
   }
 }
 function Hide-Tooltip {
@@ -791,7 +793,7 @@ function Update-Hover {
       Show-Tooltip
     }
   } catch {
-    # hover is best-effort; never break the status bar
+    if ($script:HoverLogs -lt 5) { $script:HoverLogs++; Write-Dbg "hover error: $($_.Exception.Message)" }
   }
 }
 

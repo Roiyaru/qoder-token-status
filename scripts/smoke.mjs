@@ -20,16 +20,18 @@ const appDataDir = join(fixtureRoot, "appdata");
 const sessionId = "sess-smoke-1";
 
 if (process.platform === "win32") {
-  const output = execFileSync(
-    "powershell.exe",
-    [
-      "-NoProfile",
-      "-Command",
-      `$errors = $null; [void][System.Management.Automation.Language.Parser]::ParseFile('${overlayPath}', [ref]$null, [ref]$errors); if ($errors.Count -gt 0) { $errors | ForEach-Object { $_.Message }; exit 1 }`,
-    ],
-    { encoding: "utf8", timeout: 15000 },
-  );
-  assert.equal(output.trim(), "", "overlay.ps1 should parse without PowerShell syntax errors");
+  const parseScript = `$errors = $null; [void][System.Management.Automation.Language.Parser]::ParseFile('${overlayPath}', [ref]$null, [ref]$errors); if ($errors.Count -gt 0) { $errors | ForEach-Object { $_.Message }; exit 1 }`;
+  const shells = ["powershell.exe"];
+  try {
+    execFileSync("pwsh", ["-NoProfile", "-Command", "$PSVersionTable.PSVersion.Major"], { encoding: "utf8", timeout: 10000 });
+    shells.push("pwsh");
+  } catch {
+    // PowerShell 7 is optional; the overlay falls back to Windows PowerShell 5.1
+  }
+  for (const shell of shells) {
+    const output = execFileSync(shell, ["-NoProfile", "-Command", parseScript], { encoding: "utf8", timeout: 15000 });
+    assert.equal(output.trim(), "", `overlay.ps1 should parse without PowerShell syntax errors under ${shell}`);
+  }
 }
 
 const httpPort = await new Promise((resolve, reject) => {

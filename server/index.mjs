@@ -13,7 +13,7 @@ import { getSessionStats, findSessionIdByTitle } from "./stats.mjs";
 
 const RESOURCE_INLINE = "ui://qoder-token-status/status.html";
 const RESOURCE_VIEW = "ui://qoder-token-status/panel.html";
-const SERVER_INFO = { name: "qoder-token-status", version: "0.4.1" };
+const SERVER_INFO = { name: "qoder-token-status", version: "0.5.1" };
 
 const SESSION_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
 const LOCAL_HTTP_PORT = Number(process.env.QODER_TOKEN_STATUS_PORT) || 47821;
@@ -293,10 +293,41 @@ function appendOverlayLog(line) {
   }
 }
 
+// Prefer PowerShell 7 (pwsh) when available, fall back to Windows PowerShell 5.1.
+// lstat is used instead of existsSync/stat because Store-installed pwsh is an
+// app execution alias (reparse point) that stat() rejects with EACCES.
+function pathExists(target) {
+  try {
+    fs.lstatSync(target);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function findPwsh() {
+  if (process.env.QODER_TOKEN_STATUS_NO_PWSH) return null;
+  const candidates = [];
+  if (process.env.QODER_TOKEN_STATUS_PWSH) candidates.push(process.env.QODER_TOKEN_STATUS_PWSH);
+  const programFiles = process.env.ProgramFiles || "C:\\Program Files";
+  const localAppData = process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local");
+  candidates.push(path.join(programFiles, "PowerShell", "7", "pwsh.exe"));
+  candidates.push(path.join(localAppData, "Microsoft", "WindowsApps", "pwsh.exe"));
+  candidates.push(path.join(programFiles, "PowerShell", "7-preview", "pwsh.exe"));
+  for (const dir of (process.env.PATH || "").split(path.delimiter)) {
+    const clean = dir.trim().replace(/^"|"$/g, "");
+    if (clean) candidates.push(path.join(clean, "pwsh.exe"));
+  }
+  for (const candidate of candidates) {
+    if (pathExists(candidate)) return candidate;
+  }
+  return null;
+}
+
 function startOverlay(port) {
   const script = fileURLToPath(new URL("../overlay/overlay.ps1", import.meta.url));
   const systemRoot = process.env.SystemRoot || process.env.windir || "C:\\Windows";
-  const psExe = `${systemRoot}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`;
+  const psExe = findPwsh() || `${systemRoot}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`;
   try {
     const fd = fs.openSync(overlayLogPath(), "a");
     let child;
@@ -324,7 +355,7 @@ function startOverlay(port) {
     } finally {
       fs.closeSync(fd);
     }
-    appendOverlayLog(`spawned overlay pid=${child.pid} port=${port}`);
+    appendOverlayLog(`spawned overlay pid=${child.pid} port=${port} shell=${psExe}`);
     child.on("error", (error) => appendOverlayLog(`spawn error: ${error?.message ?? error}`));
     child.on("exit", (code, signal) => appendOverlayLog(`overlay exited code=${code} signal=${signal}`));
     child.unref();
