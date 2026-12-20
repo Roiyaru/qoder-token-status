@@ -28,6 +28,7 @@ jobs:
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           VERSION: ${{ steps.meta.outputs.version }}
           TAG: ${{ steps.meta.outputs.tag }}
           ZIP: ${{ steps.meta.outputs.zip }}
@@ -50,6 +51,5 @@ jobs:
           else
             gh release create "$TAG" "$ZIP" \
               --title "v${VERSION} · Token 状态栏" \
-              --notes-file release-notes.md \
-              --target "$GITHUB_SHA"
+              --notes-file release-notes.md
           fi
