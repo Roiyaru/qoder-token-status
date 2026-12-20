@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Token 状态栏</title>
+<style>
+  :root {
+    color-scheme: light;
+    --bg: #ffffff;
+    --fg: #757575;
+    --icon: #828282;
+    --ring-track: #e6e6e6;
+    --ring-fill: #3d3d3d;
+    --warn: #b26a09;
+    --danger: #c0392f;
+    --meta: #757575;
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --bg: #1e1e1e;
+    --fg: #a6a6a6;
+    --icon: #8f8f8f;
+    --ring-track: #3f3f3f;
+    --ring-fill: #d9d9d9;
+    --warn: #e0a04a;
+    --danger: #f07167;
+    --meta: #a6a6a6;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body {
+    background: var(--bg);
+    color: var(--fg);
+    font: 400 13px/1.5 "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Hiragino Sans GB", system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  #root { display: flex; flex-direction: column; align-items: center; }
+  #root[data-mode="inline"] { padding: 10px 14px; }
+  #root[data-mode="fullscreen"] { min-height: 100vh; justify-content: center; gap: 12px; padding: 24px; }
+  .bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    column-gap: 24px;
+    row-gap: 6px;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .seg { display: inline-flex; align-items: center; gap: 5px; }
+  .seg > svg { flex: none; color: var(--icon); }
+  .ring { display: inline-block; flex: none; }
+  .ring circle { fill: none; stroke-width: 2; }
+  .ring .track { stroke: var(--ring-track); }
+  .ring .fill { stroke: var(--ring-fill); stroke-linecap: round; transform: rotate(-90deg); transform-origin: 50% 50%; transition: stroke-dashoffset .35s ease; }
+  #ctx-seg[data-level="warn"] .fill { stroke: var(--warn); }
+  #ctx-seg[data-level="danger"] .fill { stroke: var(--danger); }
+  #meta {
+    display: none;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 12px;
+    color: var(--meta);
+  }
+  #root[data-mode="fullscreen"] #meta { display: block; }
+  #error { margin-top: 6px; font-size: 12px; color: var(--danger); text-align: center; }
+  #error[hidden] { display: none; }
+  @media (prefers-reduced-motion: reduce) { .ring .fill { transition: none; } }
+</style>
+</head>
+<body>
+<div id="root" data-mode="inline">
+  <div class="bar" id="bar" role="group" aria-label="当前会话 Token 状态">
+    <span class="seg" id="speed-seg" title="轮数与步数 · 输出速度">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></svg>
+      <span><span id="turns">—</span> 轮 <span id="steps">—</span> 步 · <span id="speed">—</span> tok/s</span>
+    </span>
+    <span class="seg" id="total-seg" title="累计 token 与缓存命中率">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5"/><path d="M3 12a9 3 0 0 0 18 0"/></svg>
+      <span><span id="total">—</span> tok · 缓存命中 <span id="cache">—</span></span>
+    </span>
+    <span class="seg" id="ctx-seg" data-level="ok" title="上下文占用">
+      <svg class="ring" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><circle class="track" cx="8" cy="8" r="6.5"/><circle class="fill" id="ring-fill" cx="8" cy="8" r="6.5"/></svg>
+      <span id="ctx">—</span>
+    </span>
+  </div>
+  <div id="meta"></div>
+  <div id="error" role="status" aria-live="polite" hidden></div>
+</div>
+<script>/* APP_SCRIPT */</script>
+</body>
+</html>
