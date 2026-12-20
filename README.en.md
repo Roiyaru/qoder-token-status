@@ -9,7 +9,7 @@
 [简体中文](README.md) · English
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-0.5.2-blue.svg)](dist/qoder-token-status-0.5.2.zip)
+[![Version](https://img.shields.io/badge/version-0.5.3-blue.svg)](dist/qoder-token-status-0.5.3.zip)
 [![Platform](https://img.shields.io/badge/Qoder%20CN-Desktop%20%C2%B7%20Windows-lightgrey.svg)](#compatibility-and-limitations)
 [![Local only](https://img.shields.io/badge/network-localhost%20only-success.svg)](#privacy-and-network)
 
@@ -36,6 +36,7 @@
 
 - **Bottom status bar in the main window (Windows)**
   - Transparent, mouse click-through and non-activating; it never blocks clicks. As an owned window of Qoder's main window it follows move/resize, hides with minimize, and disappears automatically when Qoder exits or the plugin is disabled.
+  - Shown only while viewing an actual conversation: hidden on the initial home screen (no conversation) and on non-session pages such as settings; appears when entering a project session or starting a task from the home screen.
   - Refreshes every 2 seconds; no panel needs to be opened.
 - **Adaptive UI — not tied to one layout**
   - Declares Per-Monitor V2 DPI awareness so text is rendered natively and sharply at any display scaling.
@@ -43,9 +44,9 @@
 - **Instant hover tooltips**
   - Hovering a segment immediately shows a tooltip in the same style as the native footer, positioned directly above that segment so it never covers the status bar. It hides as soon as the pointer leaves.
 - **Follows the session you are viewing**
-  - Reads the session title from the main window header via Windows UI Automation, resolves it against the app database, and updates within 2 seconds of switching sessions. If the title cannot be matched (unnamed new session, non-chat page) or UIA is unavailable, it falls back to the most recently active session.
+  - Reads the session title from the main window header via Windows UI Automation, resolves it against the app database, and updates within 2 seconds of switching sessions. When no match is found (initial home screen, non-session pages such as settings, unnamed new session), the overlay stays hidden while the stats endpoint falls back to the most recently active session.
 - **Multiple entry points**
-  - Main-window overlay (automatic)
+  - Main-window overlay (automatic in session views)
   - `/token-status` in chat, or ask the agent to "open the token status bar" for an inline card
   - Sidebar "More" entry (`Token 状态栏`): independent view
   - Session right-hand app menu (`会话 Token`): opens beside the conversation
@@ -75,7 +76,7 @@
 
 ### Option 1: Import the release ZIP (recommended)
 
-1. Download [`dist/qoder-token-status-0.5.2.zip`](dist/qoder-token-status-0.5.2.zip).
+1. Download [`dist/qoder-token-status-0.5.3.zip`](dist/qoder-token-status-0.5.3.zip).
 2. In Qoder CN, import it as a **local plugin ZIP** in Extensions / plugin management and enable it.
 3. Reload plugins in the Extensions view (or restart Qoder). The bottom status bar appears automatically.
 
@@ -181,7 +182,7 @@ dist/                       Importable plugin ZIP for the current release
 ## Compatibility and limitations
 
 - The bottom overlay is currently **Windows only**; other platforms skip it automatically and can still use the `/token-status` inline card and sidebar views.
-- The overlay matches sessions by title: duplicate titles resolve to the most recently updated session; unnamed new sessions or non-chat pages fall back to the most recently active session.
+- The overlay matches sessions by title: duplicate titles resolve to the most recently updated session; it is shown only when the header title matches a local session, and stays hidden on the initial home screen (no conversation), non-session pages such as settings, or when no match is found (the stats endpoint still falls back to the most recently active session).
 - `tok/s`, cache hit rate and the **in-progress turn's** token count are local estimates. Completed turns use real values recorded in the app database.
 - Context usage prefers the app database's live snapshot, whose refresh timing is controlled by Qoder, so it may briefly differ from the native progress bar on the right.
 - The overlay is verified on both PowerShell 7.7 (.NET 11) and Windows PowerShell 5.1; Windows PowerShell 5.1 is used automatically when PowerShell 7 is absent.

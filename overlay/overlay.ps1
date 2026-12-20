@@ -1,6 +1,8 @@
 # Qoder Token 状态栏 - 主界面底部叠加层 (Windows PowerShell + WPF)
 # 不修改 Qoder 安装文件：创建一个透明的、鼠标穿透的附属窗口，作为 Qoder 主窗口
 # 的 owned window 停靠在主窗口底部中间，每 2 秒从插件的本地 HTTP 端点读取数据。
+# 仅在当前显示的是具体会话（页头标题可匹配到本地会话，含在主界面发起的任务）时
+# 才显示；初始主界面（无对话）与设置等非会话页面隐藏。
 # 悬停各段时在段上方显示与原生页脚一致的气泡说明（鼠标穿透，轮询光标位置实现）。
 # 自适应：通过截取主窗口底部区域、检测原生页脚行的位置与高度，动态校准叠加条的
 # 垂直位置和整体缩放（适配不同 DPI、界面缩放/字号、主题与布局变化）。
@@ -707,10 +709,11 @@ function Update-Position {
   $flags = 0x0001 -bor 0x0004 -bor 0x0010  # SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE
   [void][QtsNative]::SetWindowPos($script:OverlayHwnd, [IntPtr]::Zero, $x, $y, 0, 0, $flags)
 
-  if ($script:HasStats -and $script:FailCount -lt 3) {
+  # 仅当当前视图的页头标题匹配到本地会话时才显示（初始主界面无标题、设置页标题不匹配，均隐藏）
+  if ($script:HasStats -and $script:FailCount -lt 3 -and $script:TitleMatched) {
     Show-Overlay
-    # 仅在与已识别会话页匹配、主窗口在前台且气泡未显示时校准行位置与缩放（避免设置页等非聊天页面干扰）
-    if ([DateTime]::Now -ge $script:CalibNext -and $script:TitleMatched -and -not $script:TipShown -and [QtsNative]::GetForegroundWindow() -eq $script:QoderHwnd) {
+    # 主窗口在前台且气泡未显示时校准行位置与缩放
+    if ([DateTime]::Now -ge $script:CalibNext -and -not $script:TipShown -and [QtsNative]::GetForegroundWindow() -eq $script:QoderHwnd) {
       $cal = $null
       try { $cal = Get-FooterCalibration } catch {
         $cal = $null

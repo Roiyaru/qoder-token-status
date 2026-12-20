@@ -9,7 +9,7 @@
 [简体中文](README.md) · [English](README.en.md)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-0.5.2-blue.svg)](dist/qoder-token-status-0.5.2.zip)
+[![Version](https://img.shields.io/badge/version-0.5.3-blue.svg)](dist/qoder-token-status-0.5.3.zip)
 [![Platform](https://img.shields.io/badge/Qoder%20CN-Desktop%20%C2%B7%20Windows-lightgrey.svg)](#兼容性与已知限制)
 [![Local only](https://img.shields.io/badge/network-localhost%20only-success.svg)](#隐私与网络)
 
@@ -36,6 +36,7 @@
 
 - **主界面底部状态条（Windows）**
   - 透明、鼠标穿透、不抢焦点，不拦截任何点击；作为 Qoder 主窗口的附属窗口随主窗口移动/缩放，随主窗口最小化隐藏，Qoder 退出或插件禁用后自动消失。
+  - 仅在正在查看具体会话时显示：初始主界面（无对话）以及设置等非会话页面自动隐藏；进入项目会话或在主界面开始任务后自动出现。
   - 每 2 秒自动刷新，无需打开任何面板。
 - **自适应界面，不锁死某套 UI 尺寸**
   - 声明 Per-Monitor V2 DPI 感知，按系统缩放原生渲染（文字清晰不模糊）。
@@ -43,9 +44,9 @@
 - **即时悬停说明**
   - 鼠标碰到任一分段立即在该分段正上方弹出与原生页脚同款的气泡说明，不遮挡状态条本身；移出即隐藏。
 - **跟随当前正在查看的会话**
-  - 通过 Windows UI Automation 读取主窗口页头的会话标题，按标题匹配应用数据库定位当前显示的会话；切换会话后 2 秒内同步更新。匹配不到（新建未命名会话、非会话页面）或 UIA 不可用时回退为最近活跃会话。
+  - 通过 Windows UI Automation 读取主窗口页头的会话标题，按标题匹配应用数据库定位当前显示的会话；切换会话后 2 秒内同步更新。匹配不到时（初始主界面、设置等非会话页面、新建未命名会话）叠加条隐藏，数据接口回退为最近活跃会话。
 - **多种入口**
-  - 主界面叠加条（自动显示）
+  - 主界面叠加条（会话视图自动显示）
   - 对话输入 `/token-status` 或让 Agent“打开 token 状态栏”，在对话中渲染内联卡片
   - 侧栏“更多”入口（`Token 状态栏`）：独立视图打开最近/当前会话
   - 会话右侧应用菜单（`会话 Token`）：在对话旁打开
@@ -75,7 +76,7 @@
 
 ### 方式一：直接导入安装包（推荐）
 
-1. 下载 [`dist/qoder-token-status-0.5.2.zip`](dist/qoder-token-status-0.5.2.zip)。
+1. 下载 [`dist/qoder-token-status-0.5.3.zip`](dist/qoder-token-status-0.5.3.zip)。
 2. 在 Qoder CN 的扩展 / 插件管理中以**本地插件 ZIP** 导入并启用（或通过 Qoder 设置中的本地插件安装能力导入）。
 3. 重启 Qoder 或在 Extensions 视图重载插件，主界面底部状态条会自动出现。
 
@@ -121,7 +122,7 @@ Compress-Archive -Path .qoder-plugin, .mcp.json, package.json, README.md, LICENS
 
 ## 使用
 
-- **主界面底部中间**：插件加载后自动显示；鼠标悬停各分段查看说明。
+- **主界面底部中间**：进入会话后自动显示（初始主界面无对话时不显示），鼠标悬停各分段查看说明。
 - **对话内卡片**：输入 `/token-status`，或直接对 Agent 说“打开 token 状态栏”“当前会话用了多少 token”。
 - **侧栏“更多”**：选择 `Token 状态栏` 在独立视图打开。
 - **会话右侧应用菜单**：选择 `会话 Token` 在对话旁打开。
@@ -181,7 +182,7 @@ dist/                       可直接导入的插件 ZIP（随版本提供）
 ## 兼容性与已知限制
 
 - 底部叠加条目前仅支持 **Windows**；其他平台自动跳过叠加条，仍可使用 `/token-status` 内联卡片与侧栏视图。
-- 叠加条通过会话标题匹配当前会话：同名会话取最近更新的一个；新建尚未命名的会话或停留在非会话页面时回退到最近活跃会话。
+- 叠加条通过会话标题匹配当前会话：同名会话取最近更新的一个；仅在页头标题匹配到本地会话时显示，初始主界面（无对话）、设置等非会话页面以及未匹配到会话时自动隐藏（数据接口仍回退到最近活跃会话）。
 - `tok/s`、`缓存命中率` 与 **进行中轮次** 的 token 为本地估算；完成一轮后以应用数据库记录的真实值为准。
 - 上下文占用优先显示应用数据库的实时快照，其刷新时机由 Qoder 决定，可能与右侧原生进度条存在短暂差异。
 - 叠加条在 PowerShell 7.7（.NET 11）与 Windows PowerShell 5.1 上均已验证；若系统没有 PowerShell 7 则自动使用 5.1。
