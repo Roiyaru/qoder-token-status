@@ -13,24 +13,17 @@ jobs:
   release:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
-        uses: actions/checkout@v5
-        with:
-          ref: main
-
-      - name: Resolve version and verify package
+      - name: Resolve version and fetch package
         id: meta
         run: |
-          VERSION="$(node -p "JSON.parse(require('fs').readFileSync('.qoder-plugin/plugin.json','utf8')).version")"
-          ZIP="dist/qoder-token-status-${VERSION}.zip"
-          if [ ! -f "$ZIP" ]; then
-            echo "Missing $ZIP in repository" >&2
-            exit 1
-          fi
+          BASE="https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/main"
+          VERSION="$(curl -fsSL "$BASE/.qoder-plugin/plugin.json" | python3 -c "import json,sys; print(json.load(sys.stdin)['version'])")"
+          ZIP_NAME="qoder-token-status-${VERSION}.zip"
+          curl -fsSL -o "$ZIP_NAME" "$BASE/dist/${ZIP_NAME}"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "tag=v${VERSION}" >> "$GITHUB_OUTPUT"
-          echo "zip=$ZIP" >> "$GITHUB_OUTPUT"
-          echo "sha256=$(sha256sum "$ZIP" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          echo "zip=$ZIP_NAME" >> "$GITHUB_OUTPUT"
+          echo "sha256=$(sha256sum "$ZIP_NAME" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
 
       - name: Create GitHub Release
         env:
