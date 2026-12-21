@@ -8,6 +8,8 @@
 
 [简体中文](README.md) · [English](README.en.md)
 
+[![安装插件 · Qoder 官方插件市场](https://img.shields.io/badge/Qoder%20Marketplace-Install%20Plugin-2ea44f?style=for-the-badge)](https://qoder.cn/marketplace/plugin?id=f8cfcb0c-9023-4fc5-b432-c9c0583ea684)
+
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![Version](https://img.shields.io/badge/version-0.5.6-blue.svg)](dist/qoder-token-status-0.5.6.zip)
 [![Platform](https://img.shields.io/badge/Qoder%20CN-Desktop%20%C2%B7%20Windows-lightgrey.svg)](#兼容性与已知限制)
@@ -28,6 +30,7 @@
 ◔ 2 轮 265 步 · 56 tok/s    ▤ 46.3M tok · 缓存命中 99%    ◑ 25%
 ```
 
+- **官方插件市场**：[在 Qoder 官方插件市场安装 Token 状态栏](https://qoder.cn/marketplace/plugin?id=f8cfcb0c-9023-4fc5-b432-c9c0583ea684)（点击即可跳转到市场安装/更新）。
 - **主界面底部叠加条（Windows）**：不修改 Qoder 安装文件，以独立透明、鼠标穿透的附属窗口停靠在主窗口底部中间，与原生页脚行对齐。
 - **对话内卡片 / 侧栏视图**：同一份数据也可以通过 `/token-status`、侧栏“更多”入口或会话右侧应用页打开；侧栏独立视图展示本地已打开项目的会话列表，按分钟刷新，静止会话复用上次活跃数据。
 - **全程本地只读**：不联网、不上传、无云端依赖，除 `127.0.0.1` 回环外不发起任何网络通信。
@@ -82,13 +85,19 @@
 - macOS / Linux：MCP App 页面与技能可用，底部叠加条自动跳过（仅 Windows）。
 - Node.js ≥ 22：插件通过 `.mcp.json` 使用 Qoder 内置运行时 `${QODER_NODE_RUNTIME}`，无需额外安装依赖。
 
-### 方式一：直接导入安装包（推荐）
+### 方式一：从 Qoder 官方插件市场安装（推荐）
+
+1. 打开 [Qoder 官方插件市场 · Token 状态栏](https://qoder.cn/marketplace/plugin?id=f8cfcb0c-9023-4fc5-b432-c9c0583ea684)。
+2. 点击安装 / 更新；或在 Qoder CN 扩展 / 插件市场中搜索「Token 状态栏」安装。
+3. 重启 Qoder 或在 Extensions 视图重载插件，主界面底部状态条会自动出现。
+
+### 方式二：直接导入安装包
 
 1. 下载 [`dist/qoder-token-status-0.5.6.zip`](dist/qoder-token-status-0.5.6.zip)。
 2. 在 Qoder CN 的扩展 / 插件管理中以**本地插件 ZIP** 导入并启用（或通过 Qoder 设置中的本地插件安装能力导入）。
 3. 重启 Qoder 或在 Extensions 视图重载插件，主界面底部状态条会自动出现。
 
-### 方式二：从源码打包
+### 方式三：从源码打包
 
 仓库根目录即插件根目录（ZIP 根目录直接包含 `.qoder-plugin/plugin.json`）：
 
@@ -102,9 +111,9 @@ zip -r qoder-token-status.zip .qoder-plugin .mcp.json package.json README.md LIC
 Compress-Archive -Path .qoder-plugin, .mcp.json, package.json, README.md, LICENSE, server, app, overlay, assets, skills, commands, scripts -DestinationPath qoder-token-status.zip
 ```
 
-将生成的 ZIP 按方式一导入。
+将生成的 ZIP 按方式二导入。
 
-### 方式三：手动安装（无安装工具时）
+### 方式四：手动安装（无安装工具时）
 
 1. 把插件文件复制到 `<QODER_CONFIG_DIR>/plugins/cache/local/qoder-token-status/0.4.1/`。
    其中 `<QODER_CONFIG_DIR>` 在 Qoder CN 下默认为 `~/.qoder-cn`（Windows 为 `%USERPROFILE%\.qoder-cn`）。

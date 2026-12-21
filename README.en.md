@@ -8,6 +8,8 @@
 
 [简体中文](README.md) · English
 
+[![Install on Qoder Marketplace](https://img.shields.io/badge/Qoder%20Marketplace-Install%20Plugin-2ea44f?style=for-the-badge)](https://qoder.cn/marketplace/plugin?id=f8cfcb0c-9023-4fc5-b432-c9c0583ea684)
+
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![Version](https://img.shields.io/badge/version-0.5.6-blue.svg)](dist/qoder-token-status-0.5.6.zip)
 [![Platform](https://img.shields.io/badge/Qoder%20CN-Desktop%20%C2%B7%20Windows-lightgrey.svg)](#compatibility-and-limitations)
@@ -28,6 +30,7 @@
 ◔ 2 turns 265 steps · 56 tok/s    ▤ 46.3M tok · cache hit 99%    ◑ 25%
 ```
 
+- **Official plugin marketplace**: [Install Token Status Bar on the Qoder Marketplace](https://qoder.cn/marketplace/plugin?id=f8cfcb0c-9023-4fc5-b432-c9c0583ea684) (click to open the listing and install/update).
 - **Main-window bottom overlay (Windows)**: does not modify Qoder installation files. A separate transparent, click-through owned window docks at the bottom center of the Qoder main window, aligned with the native footer row.
 - **In-chat card / sidebar views**: the same data can be opened via `/token-status`, the sidebar "More" entry, or the session right-hand app menu; the sidebar view lists local project sessions and refreshes once per minute, reusing the last active snapshot for idle sessions.
 - **Local, read-only, no cloud**: no internet access, no upload, no cloud dependency. The only network communication is a `127.0.0.1` loopback endpoint.
@@ -82,13 +85,19 @@
 - macOS / Linux: the MCP App page and skill work, while the bottom overlay is skipped (Windows only).
 - Node.js ≥ 22: the plugin uses Qoder's bundled runtime `${QODER_NODE_RUNTIME}` via `.mcp.json`; no extra dependencies are required.
 
-### Option 1: Import the release ZIP (recommended)
+### Option 1: Install from the Qoder Marketplace (recommended)
+
+1. Open [Qoder Marketplace · Token Status Bar](https://qoder.cn/marketplace/plugin?id=f8cfcb0c-9023-4fc5-b432-c9c0583ea684).
+2. Click Install / Update; alternatively search for "Token 状态栏" in Qoder CN Extensions / Plugin Marketplace.
+3. Reload plugins in the Extensions view (or restart Qoder). The bottom status bar appears automatically.
+
+### Option 2: Import the release ZIP
 
 1. Download [`dist/qoder-token-status-0.5.6.zip`](dist/qoder-token-status-0.5.6.zip).
 2. In Qoder CN, import it as a **local plugin ZIP** in Extensions / plugin management and enable it.
 3. Reload plugins in the Extensions view (or restart Qoder). The bottom status bar appears automatically.
 
-### Option 2: Build from source
+### Option 3: Build from source
 
 The repository root is the plugin root (the ZIP root directly contains `.qoder-plugin/plugin.json`):
 
@@ -102,9 +111,9 @@ zip -r qoder-token-status.zip .qoder-plugin .mcp.json package.json README.md LIC
 Compress-Archive -Path .qoder-plugin, .mcp.json, package.json, README.md, LICENSE, server, app, overlay, assets, skills, commands, scripts -DestinationPath qoder-token-status.zip
 ```
 
-Import the resulting ZIP as in Option 1.
+Import the resulting ZIP as in Option 2.
 
-### Option 3: Manual installation
+### Option 4: Manual installation
 
 1. Copy the plugin files to `<QODER_CONFIG_DIR>/plugins/cache/local/qoder-token-status/0.4.1/`.
    For Qoder CN, `<QODER_CONFIG_DIR>` defaults to `~/.qoder-cn` (`%USERPROFILE%\.qoder-cn` on Windows).
