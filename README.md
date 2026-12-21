@@ -9,7 +9,7 @@
 [简体中文](README.md) · [English](README.en.md)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-0.5.3-blue.svg)](dist/qoder-token-status-0.5.3.zip)
+[![Version](https://img.shields.io/badge/version-0.5.4-blue.svg)](dist/qoder-token-status-0.5.4.zip)
 [![Platform](https://img.shields.io/badge/Qoder%20CN-Desktop%20%C2%B7%20Windows-lightgrey.svg)](#兼容性与已知限制)
 [![Local only](https://img.shields.io/badge/network-localhost%20only-success.svg)](#隐私与网络)
 
@@ -29,7 +29,7 @@
 ```
 
 - **主界面底部叠加条（Windows）**：不修改 Qoder 安装文件，以独立透明、鼠标穿透的附属窗口停靠在主窗口底部中间，与原生页脚行对齐。
-- **对话内卡片 / 侧栏视图**：同一份数据也可以通过 `/token-status`、侧栏“更多”入口或会话右侧应用页打开。
+- **对话内卡片 / 侧栏视图**：同一份数据也可以通过 `/token-status`、侧栏“更多”入口或会话右侧应用页打开；侧栏独立视图展示本地已打开项目的会话列表，按分钟刷新，静止会话复用上次活跃数据。
 - **全程本地只读**：不联网、不上传、无云端依赖，除 `127.0.0.1` 回环外不发起任何网络通信。
 
 ## 功能特性
@@ -37,18 +37,22 @@
 - **主界面底部状态条（Windows）**
   - 透明、鼠标穿透、不抢焦点，不拦截任何点击；作为 Qoder 主窗口的附属窗口随主窗口移动/缩放，随主窗口最小化隐藏，Qoder 退出或插件禁用后自动消失。
   - 仅在正在查看具体会话时显示：初始主界面（无对话）以及设置等非会话页面自动隐藏；进入项目会话或在主界面开始任务后自动出现。
-  - 每 2 秒自动刷新，无需打开任何面板。
+  - 每 5 秒自动刷新，无需打开任何面板；不在运行的会话直接复用上次数据，不重复解析计算。
 - **自适应界面，不锁死某套 UI 尺寸**
   - 声明 Per-Monitor V2 DPI 感知，按系统缩放原生渲染（文字清晰不模糊）。
   - 周期性截取主窗口底部条带（避开叠加条自身），检测原生页脚行的位置与内容高度，自动校准叠加条的垂直位置和整体缩放（字体、图标、间距、圆环按比例缩放），适配不同 DPI、界面缩放/字号、主题与布局变化；检测不到时回退上次/默认值。
 - **即时悬停说明**
   - 鼠标碰到任一分段立即在该分段正上方弹出与原生页脚同款的气泡说明，不遮挡状态条本身；移出即隐藏。
+- **本地项目会话总览（侧栏独立视图）**
+  - 列出本机已打开项目的会话数据：所属项目、会话标题、最近/上次活跃时间、轮数与步数、tok/s、累计 token、缓存命中率与上下文占用；当前会话置顶高亮，按项目分组展示。
+  - 页面数据每分钟刷新一次，不再按秒轮询；已静止的会话不重新解析转录或查询数据库，直接展示上次活跃时的快照数据。
+  - 叠加条（5 秒）与内联卡片（1 分钟）的单会话快照同样按“转录大小/修改时间 + 会话更新时间 + 上下文快照 + 外观”指纹缓存，静止会话直接拉取上次活动数据。
 - **跟随当前正在查看的会话**
-  - 通过 Windows UI Automation 读取主窗口页头的会话标题，按标题匹配应用数据库定位当前显示的会话；切换会话后 2 秒内同步更新。匹配不到时（初始主界面、设置等非会话页面、新建未命名会话）叠加条隐藏，数据接口回退为最近活跃会话。
+  - 通过 Windows UI Automation 读取主窗口页头的会话标题，按标题匹配应用数据库定位当前显示的会话；切换会话后 5 秒内同步更新。匹配不到时（初始主界面、设置等非会话页面、新建未命名会话）叠加条隐藏，数据接口回退为最近活跃会话。
 - **多种入口**
   - 主界面叠加条（会话视图自动显示）
   - 对话输入 `/token-status` 或让 Agent“打开 token 状态栏”，在对话中渲染内联卡片
-  - 侧栏“更多”入口（`Token 状态栏`）：独立视图打开最近/当前会话
+  - 侧栏“更多”入口（`Token 状态栏`）：独立视图展示本地项目会话列表与当前会话状态
   - 会话右侧应用菜单（`会话 Token`）：在对话旁打开
 - **深色 / 浅色主题**：跟随 Qoder 应用外观切换配色。
 - **零第三方依赖**：MCP 服务、页面、叠加条均为原生 Node.js / PowerShell / WPF 实现，无 `npm install`，无外部脚本、字体或 CDN 资源。
@@ -76,7 +80,7 @@
 
 ### 方式一：直接导入安装包（推荐）
 
-1. 下载 [`dist/qoder-token-status-0.5.3.zip`](dist/qoder-token-status-0.5.3.zip)。
+1. 下载 [`dist/qoder-token-status-0.5.4.zip`](dist/qoder-token-status-0.5.4.zip)。
 2. 在 Qoder CN 的扩展 / 插件管理中以**本地插件 ZIP** 导入并启用（或通过 Qoder 设置中的本地插件安装能力导入）。
 3. 重启 Qoder 或在 Extensions 视图重载插件，主界面底部状态条会自动出现。
 
@@ -123,8 +127,8 @@ Compress-Archive -Path .qoder-plugin, .mcp.json, package.json, README.md, LICENS
 ## 使用
 
 - **主界面底部中间**：进入会话后自动显示（初始主界面无对话时不显示），鼠标悬停各分段查看说明。
-- **对话内卡片**：输入 `/token-status`，或直接对 Agent 说“打开 token 状态栏”“当前会话用了多少 token”。
-- **侧栏“更多”**：选择 `Token 状态栏` 在独立视图打开。
+- **对话内卡片**：输入 `/token-status`，或直接对 Agent 说“打开 token 状态栏”“当前会话用了多少 token”；卡片每分钟刷新。
+- **侧栏“更多”**：选择 `Token 状态栏` 在独立视图打开本地项目会话列表（含当前会话状态，每分钟刷新；静止会话展示上次活跃数据）。
 - **会话右侧应用菜单**：选择 `会话 Token` 在对话旁打开。
 - **临时关闭叠加条**：在插件服务启动前设置环境变量 `QODER_TOKEN_STATUS_NO_OVERLAY=1`；或设置 `QODER_TOKEN_STATUS_PORT` 更改本地端点起始端口（默认 `47821`）。
 - **指定/禁用 PowerShell 7**：`QODER_TOKEN_STATUS_PWSH=<pwsh.exe 完整路径>` 可显式指定 PowerShell 7；`QODER_TOKEN_STATUS_NO_PWSH=1` 强制使用 Windows PowerShell 5.1。
@@ -136,10 +140,10 @@ Compress-Archive -Path .qoder-plugin, .mcp.json, package.json, README.md, LICENS
 Qoder CN Desktop
 ├─ 会话运行时 ── 写入 ~/.qoder-cn/projects/**/*.jsonl 与 main.sqlite（只读数据源）
 ├─ 插件 MCP 服务（server/index.mjs，stdio JSON-RPC）
-│   ├─ MCP App：open_token_status / open_token_status_global / open_token_status_thread / token_status_snapshot
-│   ├─ 本地统计：server/stats.mjs（转录解析 + 应用数据库）
+│   ├─ MCP App：open_token_status / open_token_status_global / open_token_status_thread / token_status_snapshot / token_status_sessions
+│   ├─ 本地统计：server/stats.mjs（转录解析 + 应用数据库 + 静止会话快照缓存）
 │   └─ 回环 HTTP：127.0.0.1:47821 /stats?title=…（仅本机，无 CORS 头）
-├─ MCP App 页面（app/status.html + status.js）── 内联卡片 / 侧栏视图，每 2 秒轮询
+├─ MCP App 页面（app/status.html + status.js）── 内联卡片 / 侧栏项目会话列表，每分钟轮询
 └─ 主界面叠加条（overlay/overlay.ps1，Windows WPF，PowerShell 7 优先 / 5.1 回退）
     ├─ UI Automation 读取页头会话标题 → /stats?title=…
     ├─ 像素校准：截取底部条带检测原生页脚行位置/高度 → 校准行高与整体缩放
@@ -156,7 +160,7 @@ server/stats.mjs            本机只读数据解析与指标计算（转录 JSO
 app/status.html             状态栏页面结构与内联样式（无外部资源）
 app/status.js               MCP App 页面协议、渲染与轮询
 overlay/overlay.ps1         主界面底部叠加条（WPF / UI Automation / 像素自适应校准 / 悬停气泡；兼容 PowerShell 7 与 5.1）
-assets/icon-*.png           插件图标（64 / 128 / 256 / 512；256 用于入口工具图标）
+assets/icon-*.png           插件图标（64 / 128 / 256 / 512 / 1024；256 用于入口工具图标）
 skills/token-status/        技能说明（触发词与数据口径）
 commands/token-status.md    /token-status 命令
 scripts/smoke.mjs           冒烟测试（合成夹具，不读取真实数据）
@@ -166,9 +170,10 @@ dist/                       可直接导入的插件 ZIP（随版本提供）
 
 ### 关键实现说明
 
-- **MCP Apps 协议**：服务端以 stdio 行分隔 JSON-RPC 提供工具与 `ui://qoder-token-status/*` 资源；入口工具通过 `icons` 字段提供 Base64 PNG 图标；页面通过宿主 `postMessage` 桥接调用仅对 App 可见的 `token_status_snapshot` 工具。
+- **MCP Apps 协议**：服务端以 stdio 行分隔 JSON-RPC 提供工具与 `ui://qoder-token-status/*` 资源；入口工具通过 `icons` 字段提供 Base64 PNG 图标；页面通过宿主 `postMessage` 桥接调用仅对 App 可见的 `token_status_snapshot`（当前会话）与 `token_status_sessions`（本地项目会话列表）工具。
+- **项目会话列表与静止缓存**：`token_status_sessions` 从应用数据库读取最近未删除的本地会话，关联本机转录文件后按项目分组输出；每个会话记录 `转录大小/修改时间 + 更新时间 + 标题/路径` 指纹，未变化（尤其已静止）的会话直接复用上次计算快照，不重复解析转录或查询数据库。当前会话或 10 分钟内有更新的会话标记为活跃。
 - **自适应校准**：叠加条定期截取主窗口底部条带（排除自身），用亮度中位数估计背景，按内容像素加权定位距底部最近的页脚内容带，得到行中心与字形带高；行中心决定垂直位置，带高（相对 13 DIP 基准）决定整体缩放，几何/DPI 变化时立即重新校准。
-- **会话定位**：叠加条每 2 秒用 UI Automation 读取主窗口页头标题，携带 `title` 请求本地 `/stats`；服务端在 `chat_sessions` 中按标题精确匹配（重名取最近更新）并实时计算该会话指标；标题缺失或无匹配时回退最近活跃会话。
+- **会话定位**：叠加条每 5 秒用 UI Automation 读取主窗口页头标题，携带 `title` 请求本地 `/stats`；服务端在 `chat_sessions` 中按标题精确匹配（重名取最近更新）并实时计算该会话指标；标题缺失或无匹配时回退最近活跃会话。单会话快照按指纹缓存，会话未变化（不在运行）时直接复用上次活动数据，不重复解析转录或查询数据库。
 
 ## 隐私与网络
 
@@ -207,7 +212,7 @@ npm run smoke   # 冒烟测试：MCP 协议、工具参数、图标 data URL、�
 确认插件已启用并重载/重启 Qoder；查看 `%TEMP%\qoder-token-status-overlay.log` 是否有 `overlay start` / `show overlay`。若系统为 Windows 且端口被占用，服务会自动尝试后续端口。可先禁用再启用插件触发重启。
 
 **切换会话后数字多久更新？**
-叠加条每 2 秒刷新一次，切换后最多 2 秒同步到新会话。
+叠加条每 5 秒刷新一次，切换后最多 5 秒同步到新会话；插件页面（内联卡片与侧栏项目会话列表）每分钟刷新一次。静止会话直接展示上次活跃数据，不重复计算。
 
 **为什么 tok/s 和缓存命中是估算值？**
 Qoder 0.5.22+ 的会话转录不再写入 `usage` token 明细，插件在本地按内容估算输出 token 与缓存命中；已完成轮次的累计 token 使用应用数据库的真实 `turn_total_tokens`。

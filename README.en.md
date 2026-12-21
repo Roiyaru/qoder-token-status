@@ -9,7 +9,7 @@
 [简体中文](README.md) · English
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-0.5.3-blue.svg)](dist/qoder-token-status-0.5.3.zip)
+[![Version](https://img.shields.io/badge/version-0.5.4-blue.svg)](dist/qoder-token-status-0.5.4.zip)
 [![Platform](https://img.shields.io/badge/Qoder%20CN-Desktop%20%C2%B7%20Windows-lightgrey.svg)](#compatibility-and-limitations)
 [![Local only](https://img.shields.io/badge/network-localhost%20only-success.svg)](#privacy-and-network)
 
@@ -29,7 +29,7 @@
 ```
 
 - **Main-window bottom overlay (Windows)**: does not modify Qoder installation files. A separate transparent, click-through owned window docks at the bottom center of the Qoder main window, aligned with the native footer row.
-- **In-chat card / sidebar views**: the same data can be opened via `/token-status`, the sidebar "More" entry, or the session right-hand app menu.
+- **In-chat card / sidebar views**: the same data can be opened via `/token-status`, the sidebar "More" entry, or the session right-hand app menu; the sidebar view lists local project sessions and refreshes once per minute, reusing the last active snapshot for idle sessions.
 - **Local, read-only, no cloud**: no internet access, no upload, no cloud dependency. The only network communication is a `127.0.0.1` loopback endpoint.
 
 ## Features
@@ -37,18 +37,22 @@
 - **Bottom status bar in the main window (Windows)**
   - Transparent, mouse click-through and non-activating; it never blocks clicks. As an owned window of Qoder's main window it follows move/resize, hides with minimize, and disappears automatically when Qoder exits or the plugin is disabled.
   - Shown only while viewing an actual conversation: hidden on the initial home screen (no conversation) and on non-session pages such as settings; appears when entering a project session or starting a task from the home screen.
-  - Refreshes every 2 seconds; no panel needs to be opened.
+  - Refreshes every 5 seconds; no panel needs to be opened. Sessions that are not running reuse their last data instead of recomputing.
 - **Adaptive UI — not tied to one layout**
   - Declares Per-Monitor V2 DPI awareness so text is rendered natively and sharply at any display scaling.
   - Periodically captures the bottom strip of the main window (excluding the overlay itself), detects the vertical position and height of the native footer row, and calibrates both the overlay's vertical position and overall scale (font, icons, spacing, ring scale proportionally). It adapts to different DPI, UI zoom/font size, themes and layout changes; it falls back to the last/default values if detection fails.
 - **Instant hover tooltips**
   - Hovering a segment immediately shows a tooltip in the same style as the native footer, positioned directly above that segment so it never covers the status bar. It hides as soon as the pointer leaves.
+- **Local project session overview (sidebar view)**
+  - Lists local opened project sessions by project: project, session title, last active time, turns/steps, tok/s, total tokens, cache hit rate and context usage; the current session is highlighted at the top.
+  - The page refreshes once per minute instead of every few seconds; idle sessions are not re-parsed or re-queried and show their last active snapshot.
+  - The overlay (5s) and inline card (1 min) single-session snapshots share the same idea: a fingerprint of transcript size/mtime, session update time, context snapshot and appearance lets idle sessions return their last active data without recomputation.
 - **Follows the session you are viewing**
-  - Reads the session title from the main window header via Windows UI Automation, resolves it against the app database, and updates within 2 seconds of switching sessions. When no match is found (initial home screen, non-session pages such as settings, unnamed new session), the overlay stays hidden while the stats endpoint falls back to the most recently active session.
+  - Reads the session title from the main window header via Windows UI Automation, resolves it against the app database, and updates within 5 seconds of switching sessions. When no match is found (initial home screen, non-session pages such as settings, unnamed new session), the overlay stays hidden while the stats endpoint falls back to the most recently active session.
 - **Multiple entry points**
   - Main-window overlay (automatic in session views)
   - `/token-status` in chat, or ask the agent to "open the token status bar" for an inline card
-  - Sidebar "More" entry (`Token 状态栏`): independent view
+  - Sidebar "More" entry (`Token 状态栏`): independent view listing local project sessions and the current session
   - Session right-hand app menu (`会话 Token`): opens beside the conversation
 - **Dark / light themes**: follows the Qoder app appearance.
 - **Zero third-party dependencies**: MCP server, page and overlay are implemented with plain Node.js / PowerShell / WPF. No `npm install`, no external scripts, fonts or CDN resources.
@@ -76,7 +80,7 @@
 
 ### Option 1: Import the release ZIP (recommended)
 
-1. Download [`dist/qoder-token-status-0.5.3.zip`](dist/qoder-token-status-0.5.3.zip).
+1. Download [`dist/qoder-token-status-0.5.4.zip`](dist/qoder-token-status-0.5.4.zip).
 2. In Qoder CN, import it as a **local plugin ZIP** in Extensions / plugin management and enable it.
 3. Reload plugins in the Extensions view (or restart Qoder). The bottom status bar appears automatically.
 
@@ -123,8 +127,8 @@ Import the resulting ZIP as in Option 1.
 ## Usage
 
 - **Bottom center of the main window**: appears automatically once the plugin is loaded. Hover any segment for its tooltip.
-- **In-chat card**: run `/token-status`, or ask the agent "open the token status bar" / "how many tokens did this session use".
-- **Sidebar "More"**: choose `Token 状态栏` to open it in an independent view.
+- **In-chat card**: run `/token-status`, or ask the agent "open the token status bar" / "how many tokens did this session use"; the card refreshes every minute.
+- **Sidebar "More"**: choose `Token 状态栏` to open the local project session list (with the current session highlighted, refreshed every minute; idle sessions show their last active snapshot).
 - **Session right-hand app menu**: choose `会话 Token` to open it beside the conversation.
 - **Temporarily disable the overlay**: set `QODER_TOKEN_STATUS_NO_OVERLAY=1` before the plugin server starts; or set `QODER_TOKEN_STATUS_PORT` to change the base loopback port (default `47821`).
 - **Choose/disable PowerShell 7**: `QODER_TOKEN_STATUS_PWSH=<full path to pwsh.exe>` forces a specific PowerShell 7 binary; `QODER_TOKEN_STATUS_NO_PWSH=1` forces Windows PowerShell 5.1.
@@ -136,10 +140,10 @@ Import the resulting ZIP as in Option 1.
 Qoder CN Desktop
 ├─ Session runtime ── writes ~/.qoder-cn/projects/**/*.jsonl & main.sqlite (read-only sources)
 ├─ Plugin MCP server (server/index.mjs, stdio JSON-RPC)
-│   ├─ MCP Apps: open_token_status / open_token_status_global / open_token_status_thread / token_status_snapshot
-│   ├─ Local metrics: server/stats.mjs (transcript parsing + app database)
+│   ├─ MCP Apps: open_token_status / open_token_status_global / open_token_status_thread / token_status_snapshot / token_status_sessions
+│   ├─ Local metrics: server/stats.mjs (transcript parsing + app database + idle snapshot cache)
 │   └─ Loopback HTTP: 127.0.0.1:47821 /stats?title=… (local only, no CORS headers)
-├─ MCP App page (app/status.html + status.js) ── inline card / sidebar views, polls every 2s
+├─ MCP App page (app/status.html + status.js) ── inline card / sidebar project session list, polls once per minute
 └─ Main-window overlay (overlay/overlay.ps1, Windows WPF, PowerShell 7 preferred / 5.1 fallback)
     ├─ Reads the header session title via UI Automation → /stats?title=…
     ├─ Pixel calibration: captures the bottom strip, detects native footer row position/height → row offset & scale
@@ -156,7 +160,7 @@ server/stats.mjs            Local read-only parsing & metrics (transcript JSONL 
 app/status.html             Status bar page markup and inline styles (no external resources)
 app/status.js               MCP App page protocol, rendering and polling
 overlay/overlay.ps1         Main-window bottom overlay (WPF / UI Automation / adaptive calibration / tooltips; PS 7 & 5.1 compatible)
-assets/icon-*.png           Plugin icons (64 / 128 / 256 / 512; 256 is embedded for entrypoint tools)
+assets/icon-*.png           Plugin icons (64 / 128 / 256 / 512 / 1024; 256 is embedded for entrypoint tools)
 skills/token-status/        Skill instructions (triggers and data definitions)
 commands/token-status.md    /token-status command
 scripts/smoke.mjs           Smoke tests (synthetic fixture, never reads real data)
@@ -166,9 +170,10 @@ dist/                       Importable plugin ZIP for the current release
 
 ### Key implementation notes
 
-- **MCP Apps**: the server speaks line-delimited JSON-RPC over stdio and serves tools plus `ui://qoder-token-status/*` resources. Entrypoint tools declare an embedded Base64 PNG via `icons`. The page uses the host's `postMessage` bridge to call the app-only `token_status_snapshot` tool.
+- **MCP Apps**: the server speaks line-delimited JSON-RPC over stdio and serves tools plus `ui://qoder-token-status/*` resources. Entrypoint tools declare an embedded Base64 PNG via `icons`. The page uses the host's `postMessage` bridge to call the app-only `token_status_snapshot` (current session) and `token_status_sessions` (local project session list) tools.
+- **Project session list and idle cache**: `token_status_sessions` reads recently updated non-deleted local sessions from the app database, joins local transcript files, groups them by project, and fingerprints each session by transcript size/mtime, update time, title and path. Unchanged (especially idle) sessions reuse the last computed snapshot without re-parsing the transcript or re-querying the database. The current session and sessions updated within 10 minutes are marked active.
 - **Adaptive calibration**: the overlay periodically captures the bottom strip of Qoder's window (excluding itself), estimates the background with the median luminance, and locates the nearest content band by score-weighted centroid, yielding the row center and glyph band height. Row center sets the vertical offset; band height relative to the 13 DIP baseline sets the overall scale. Recalibration triggers immediately on geometry/DPI changes.
-- **Session resolution**: every 2 seconds the overlay reads the main-window header title via UI Automation and requests local `/stats?title=…`. The server matches it against `chat_sessions` (exact title; most recently updated on duplicates) and computes live metrics for that session. Missing title or no match falls back to the most recently active session.
+- **Session resolution**: every 5 seconds the overlay reads the main-window header title via UI Automation and requests local `/stats?title=…`. The server matches it against `chat_sessions` (exact title; most recently updated on duplicates) and computes live metrics for that session. Missing title or no match falls back to the most recently active session. Single-session snapshots are fingerprinted and cached, so unchanged (idle) sessions reuse their last active data without re-parsing transcripts or querying the database.
 
 ## Privacy and network
 
@@ -208,7 +213,7 @@ All smoke tests use a temporary synthetic fixture (fake transcript and empty app
 Make sure the plugin is enabled and reload plugins (or restart Qoder). Check `%TEMP%\qoder-token-status-overlay.log` for `overlay start` / `show overlay`. If the port is occupied, the server automatically tries the following ports. Toggling the plugin off and on restarts it.
 
 **How quickly does it update after switching sessions?**
-The overlay refreshes every 2 seconds, so it syncs to the newly viewed session within 2 seconds.
+The overlay refreshes every 5 seconds, so it syncs to the newly viewed session within 5 seconds; plugin pages (inline card and sidebar project session list) refresh once per minute. Idle sessions show their last active snapshot without recomputation.
 
 **Why are tok/s and cache hit estimated?**
 Qoder 0.5.22+ no longer writes `usage` token details into session transcripts, so the plugin estimates output tokens and cache hits locally from content. Completed turns use the real `turn_total_tokens` from the app database.

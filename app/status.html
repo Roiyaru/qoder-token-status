@@ -15,6 +15,13 @@
     --warn: #b26a09;
     --danger: #c0392f;
     --meta: #757575;
+    --title: #1f2320;
+    --card: #ffffff;
+    --card-border: #e4e8e5;
+    --chip: #eef3ef;
+    --accent: #1f9d63;
+    --accent-soft: rgba(31, 157, 99, 0.12);
+    --active-soft: rgba(178, 106, 9, 0.12);
   }
   :root[data-theme="dark"] {
     color-scheme: dark;
@@ -26,6 +33,13 @@
     --warn: #e0a04a;
     --danger: #f07167;
     --meta: #a6a6a6;
+    --title: #e6eae7;
+    --card: #252826;
+    --card-border: #343935;
+    --chip: #2c322e;
+    --accent: #3ecf8e;
+    --accent-soft: rgba(62, 207, 142, 0.14);
+    --active-soft: rgba(224, 160, 74, 0.15);
   }
   * { box-sizing: border-box; }
   html, body { margin: 0; }
@@ -35,9 +49,10 @@
     font: 400 13px/1.5 "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Hiragino Sans GB", system-ui, sans-serif;
     -webkit-font-smoothing: antialiased;
   }
+  [hidden] { display: none !important; }
   #root { display: flex; flex-direction: column; align-items: center; }
   #root[data-mode="inline"] { padding: 10px 14px; }
-  #root[data-mode="fullscreen"] { min-height: 100vh; justify-content: center; gap: 12px; padding: 24px; }
+  #root[data-mode="fullscreen"] { display: block; min-height: 100vh; padding: 30px 36px 40px; }
   .bar {
     display: flex;
     flex-wrap: wrap;
@@ -54,8 +69,8 @@
   .ring circle { fill: none; stroke-width: 2; }
   .ring .track { stroke: var(--ring-track); }
   .ring .fill { stroke: var(--ring-fill); stroke-linecap: round; transform: rotate(-90deg); transform-origin: 50% 50%; transition: stroke-dashoffset .35s ease; }
-  #ctx-seg[data-level="warn"] .fill { stroke: var(--warn); }
-  #ctx-seg[data-level="danger"] .fill { stroke: var(--danger); }
+  .seg[data-level="warn"] .fill { stroke: var(--warn); }
+  .seg[data-level="danger"] .fill { stroke: var(--danger); }
   #meta {
     display: none;
     max-width: 100%;
@@ -68,26 +83,92 @@
   #root[data-mode="fullscreen"] #meta { display: block; }
   #error { margin-top: 6px; font-size: 12px; color: var(--danger); text-align: center; }
   #error[hidden] { display: none; }
+
+  #panel { display: none; width: 100%; max-width: 960px; margin: 0 auto; }
+  #root[data-mode="fullscreen"] #panel { display: block; }
+  #root[data-mode="fullscreen"] #single { display: none; }
+
+  .panel-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 18px; }
+  .panel-head h1 { margin: 0; font-size: 18px; font-weight: 600; color: var(--title); letter-spacing: .2px; }
+  .panel-sub { margin: 4px 0 0; font-size: 12px; color: var(--meta); }
+  #panel-updated { font-size: 12px; color: var(--meta); white-space: nowrap; }
+
+  .hero {
+    background: var(--card);
+    border: 1px solid var(--card-border);
+    border-radius: 12px;
+    padding: 16px 18px;
+    margin-bottom: 20px;
+  }
+  .hero-top { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; min-width: 0; }
+  .hero-title { font-size: 14px; font-weight: 600; color: var(--title); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  .hero-sub { margin-left: auto; font-size: 12px; color: var(--meta); white-space: nowrap; flex: none; }
+  .hero .bar { justify-content: flex-start; column-gap: 22px; }
+
+  .group { margin-bottom: 18px; }
+  .group-head { display: flex; align-items: center; gap: 8px; padding: 4px 2px 8px; color: var(--title); font-size: 13px; font-weight: 600; min-width: 0; }
+  .group-head > svg { flex: none; color: var(--icon); }
+  .group-name { flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .group-path { color: var(--meta); font-weight: 400; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  .group-count { margin-left: auto; color: var(--meta); font-weight: 400; font-size: 12px; white-space: nowrap; flex: none; }
+
+  .session {
+    background: var(--card);
+    border: 1px solid var(--card-border);
+    border-radius: 10px;
+    padding: 12px 16px;
+    margin-bottom: 8px;
+  }
+  .session.current { border-color: var(--accent); }
+  .session-top { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; min-width: 0; }
+  .session-title { font-size: 13px; font-weight: 600; color: var(--title); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  .badge { flex: none; font-size: 11px; line-height: 1; padding: 3px 6px; border-radius: 999px; white-space: nowrap; }
+  .badge.current { background: var(--accent-soft); color: var(--accent); }
+  .badge.active { background: var(--active-soft); color: var(--warn); }
+  .badge.idle { background: var(--chip); color: var(--meta); }
+  .session-time { margin-left: auto; flex: none; font-size: 12px; color: var(--meta); white-space: nowrap; }
+  .session .bar { justify-content: flex-start; column-gap: 20px; font-size: 12.5px; }
+
+  .panel-loading { padding: 48px 0; text-align: center; color: var(--meta); font-size: 12px; }
+  @media (max-width: 640px) {
+    #root[data-mode="fullscreen"] { padding: 20px 16px 28px; }
+    .panel-head { flex-direction: column; align-items: flex-start; gap: 6px; }
+    .hero .bar, .session .bar { column-gap: 14px; }
+  }
   @media (prefers-reduced-motion: reduce) { .ring .fill { transition: none; } }
 </style>
 </head>
 <body>
 <div id="root" data-mode="inline">
-  <div class="bar" id="bar" role="group" aria-label="当前会话 Token 状态">
-    <span class="seg" id="speed-seg" title="轮数与步数 · 输出速度">
-      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></svg>
-      <span><span id="turns">—</span> 轮 <span id="steps">—</span> 步 · <span id="speed">—</span> tok/s</span>
-    </span>
-    <span class="seg" id="total-seg" title="累计 token 与缓存命中率">
-      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5"/><path d="M3 12a9 3 0 0 0 18 0"/></svg>
-      <span><span id="total">—</span> tok · 缓存命中 <span id="cache">—</span></span>
-    </span>
-    <span class="seg" id="ctx-seg" data-level="ok" title="上下文占用">
-      <svg class="ring" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><circle class="track" cx="8" cy="8" r="6.5"/><circle class="fill" id="ring-fill" cx="8" cy="8" r="6.5"/></svg>
-      <span id="ctx">—</span>
-    </span>
+  <div id="single">
+    <div class="bar" id="bar" role="group" aria-label="当前会话 Token 状态">
+      <span class="seg" id="speed-seg" title="轮数与步数 · 输出速度">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></svg>
+        <span><span id="turns">—</span> 轮 <span id="steps">—</span> 步 · <span id="speed">—</span> tok/s</span>
+      </span>
+      <span class="seg" id="total-seg" title="累计 token 与缓存命中率">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5"/><path d="M3 12a9 3 0 0 0 18 0"/></svg>
+        <span><span id="total">—</span> tok · 缓存命中 <span id="cache">—</span></span>
+      </span>
+      <span class="seg" id="ctx-seg" data-level="ok" title="上下文占用">
+        <svg class="ring" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><circle class="track" cx="8" cy="8" r="6.5"/><circle class="fill" id="ring-fill" cx="8" cy="8" r="6.5"/></svg>
+        <span id="ctx">—</span>
+      </span>
+    </div>
+    <div id="meta"></div>
   </div>
-  <div id="meta"></div>
+  <section id="panel" aria-label="本地项目会话 Token 状态">
+    <header class="panel-head">
+      <div>
+        <h1>Token 状态栏</h1>
+        <p class="panel-sub">本地项目会话 · 每分钟自动刷新 · 静止会话复用上次活跃数据</p>
+      </div>
+      <span id="panel-updated"></span>
+    </header>
+    <section id="current-card" class="hero" hidden></section>
+    <div id="sessions"><div class="panel-loading">正在读取本地项目会话…</div></div>
+    <div id="panel-empty" class="panel-loading" hidden>暂无本地项目会话数据</div>
+  </section>
   <div id="error" role="status" aria-live="polite" hidden></div>
 </div>
 <script>/* APP_SCRIPT */</script>

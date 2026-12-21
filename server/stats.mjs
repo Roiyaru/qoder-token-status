@@ -222,9 +222,12 @@ function parseTranscriptFile(file) {
   return parsed;
 }
 
+const sessionFileIndex = new Map();
+
 function listSessionFiles() {
   const root = path.join(qoderHome(), "projects");
   const out = [];
+  sessionFileIndex.clear();
   let projects;
   try {
     projects = fs.readdirSync(root, { withFileTypes: true });
@@ -242,18 +245,24 @@ function listSessionFiles() {
     }
     for (const file of files) {
       if (!file.isFile() || !file.name.endsWith(".jsonl")) continue;
-      out.push({ sessionId: file.name.slice(0, -".jsonl".length), file: path.join(dir, file.name) });
+      const sessionId = file.name.slice(0, -".jsonl".length);
+      const fullPath = path.join(dir, file.name);
+      out.push({ sessionId, file: fullPath });
+      sessionFileIndex.set(sessionId, fullPath);
     }
   }
   return out;
 }
 
 export function findSessionFile(sessionId) {
-  const files = listSessionFiles();
   if (sessionId) {
-    const hit = files.find((item) => item.sessionId === sessionId);
+    // 高频轮询（叠加条/内联卡片）先查索引，避免每次都遍历项目目录。
+    const known = sessionFileIndex.get(sessionId);
+    if (known && fs.existsSync(known)) return { sessionId, file: known };
+    const hit = listSessionFiles().find((item) => item.sessionId === sessionId);
     return hit ? { sessionId: hit.sessionId, file: hit.file } : null;
   }
+  const files = listSessionFiles();
   let best = null;
   for (const item of files) {
     try {
@@ -307,30 +316,42 @@ export async function findSessionIdByTitle(title) {
   }
 }
 
-async function readAppDb(sessionId) {
-  const out = { available: false, title: null, modelKey: null, contextPct: null, contextWindow: 0, completedTurns: [], appearance: null };
+function emptyAppDb() {
+  return { available: false, title: null, modelKey: null, contextPct: null, contextWindow: 0, completedTurns: [], appearance: null };
+}
+
+async function openAppDb() {
   const DatabaseSync = await loadSqlite();
-  if (!DatabaseSync) return out;
+  if (!DatabaseSync) return null;
   const dbPath = path.join(appDataDir(), "main.sqlite");
-  if (!fs.existsSync(dbPath)) return out;
-  let db;
+  if (!fs.existsSync(dbPath)) return null;
   try {
-    db = new DatabaseSync(dbPath, { readOnly: true });
+    return new DatabaseSync(dbPath, { readOnly: true });
   } catch {
-    return out;
+    return null;
   }
+}
+
+function readAppearance(db) {
+  if (!db) return null;
   try {
-    const appearanceRow = db
+    const row = db
       .prepare("select value_json from app_settings where setting_key = 'applicationIcon.resolvedAppearance'")
       .get();
-    if (appearanceRow && typeof appearanceRow.value_json === "string") {
-      try {
-        const value = JSON.parse(appearanceRow.value_json);
-        if (value === "light" || value === "dark") out.appearance = value;
-      } catch {
-        // ignore malformed appearance value
-      }
+    if (row && typeof row.value_json === "string") {
+      const value = JSON.parse(row.value_json);
+      if (value === "light" || value === "dark") return value;
     }
+  } catch {
+    // ignore missing table or malformed value
+  }
+  return null;
+}
+
+function readAppDbFrom(db, sessionId) {
+  const out = emptyAppDb();
+  if (!db) return out;
+  try {
     const session = db.prepare("select title, model from chat_sessions where session_id = ?").get(sessionId);
     if (session) {
       out.available = true;
@@ -364,12 +385,6 @@ async function readAppDb(sessionId) {
     }
   } catch {
     // tables missing on older builds: transcript estimates still work
-  } finally {
-    try {
-      db.close();
-    } catch {
-      // ignore
-    }
   }
   return out;
 }
@@ -383,15 +398,7 @@ function round(value, digits) {
   return Math.round(value * f) / f;
 }
 
-export async function getSessionStats(requestedSessionId) {
-  const found = findSessionFile(requestedSessionId || null);
-  const sessionId = found?.sessionId || requestedSessionId || null;
-  const parsed = found ? parseTranscriptFile(found.file) : null;
-  const transcript = parsed || emptyParse();
-  const db = sessionId
-    ? await readAppDb(sessionId)
-    : { available: false, title: null, modelKey: null, contextPct: null, contextWindow: 0, completedTurns: [], appearance: null };
-
+function buildSessionStats(sessionId, transcript, db) {
   const turns = transcript.turnsList.length;
   const steps = transcript.steps;
   const tokPerSec = transcript.genMs > 0 && transcript.outTokens > 0 ? transcript.outTokens / (transcript.genMs / 1000) : 0;
@@ -474,4 +481,226 @@ export async function getSessionStats(requestedSessionId) {
     appearance: db.appearance || "dark",
     updatedAt: new Date().toISOString(),
   };
+}
+
+// 单个会话快照缓存：转录、数据库元信息与外观都未变化时直接复用上次计算，
+// 使叠加条与内联卡片对静止会话的轮询不重复解析转录或查询数据库。
+const sessionStatsCache = new Map();
+const SESSION_STATS_CACHE_MAX = 200;
+
+export async function getSessionStats(requestedSessionId) {
+  const found = findSessionFile(requestedSessionId || null);
+  const sessionId = found?.sessionId || requestedSessionId || null;
+  if (!sessionId) {
+    return { ...buildSessionStats(null, emptyParse(), emptyAppDb()), cached: false };
+  }
+  let fileStat = null;
+  if (found?.file) {
+    try {
+      fileStat = fs.statSync(found.file);
+    } catch {
+      fileStat = null;
+    }
+  }
+  const db = await openAppDb();
+  try {
+    let appearance = "dark";
+    let metaKey = "nodb";
+    if (db) {
+      appearance = readAppearance(db) || "dark";
+      try {
+        const session = db.prepare("select title, model, updated_at from chat_sessions where session_id = ?").get(sessionId);
+        const usage = db.prepare("select snapshot_json from chat_session_context_usage where session_id = ?").get(sessionId);
+        const snapshotJson = usage && typeof usage.snapshot_json === "string" ? usage.snapshot_json : "";
+        metaKey = session
+          ? `${session.title || ""}|${session.model || ""}|${session.updated_at || ""}|${snapshotJson}`
+          : `nosession|${snapshotJson}`;
+      } catch {
+        metaKey = "dberr";
+      }
+    }
+    const fileKey = fileStat ? `${fileStat.size}|${fileStat.mtimeMs}` : "nofile";
+    const fingerprint = `${fileKey}|${appearance}|${metaKey}`;
+    const cachedEntry = sessionStatsCache.get(sessionId);
+    if (cachedEntry && cachedEntry.fingerprint === fingerprint) {
+      return { ...cachedEntry.stats, cached: true };
+    }
+    const parsed = found?.file ? parseTranscriptFile(found.file) : null;
+    const transcript = parsed || emptyParse();
+    const dbData = db ? readAppDbFrom(db, sessionId) : emptyAppDb();
+    dbData.appearance = appearance;
+    const stats = { ...buildSessionStats(sessionId, transcript, dbData), cached: false };
+    sessionStatsCache.set(sessionId, { fingerprint, stats });
+    if (sessionStatsCache.size > SESSION_STATS_CACHE_MAX) {
+      const oldest = sessionStatsCache.keys().next().value;
+      if (oldest !== undefined) sessionStatsCache.delete(oldest);
+    }
+    return stats;
+  } finally {
+    if (db) {
+      try {
+        db.close();
+      } catch {
+        // ignore
+      }
+    }
+  }
+}
+
+// 已静止的会话不重复解析转录/查询数据库：按会话记录 fingerprint 复用上次结果。
+export const SESSION_ACTIVE_WINDOW_MS = 10 * 60 * 1000;
+const snapshotCache = new Map();
+const SNAPSHOT_CACHE_MAX = 200;
+
+function projectNameFrom(cwd, dirName) {
+  if (typeof cwd === "string" && cwd.trim()) {
+    const clean = cwd.trim().replace(/[\\/]+$/, "");
+    const parts = clean.split(/[\\/]/);
+    const base = parts[parts.length - 1];
+    if (base) return base;
+  }
+  return dirName || "本地项目";
+}
+
+function sessionTitleOf(title, sessionId) {
+  const clean = typeof title === "string" ? title.trim() : "";
+  return clean || `会话 ${String(sessionId || "").slice(0, 8)}`;
+}
+
+export async function listProjectSessions(options = {}) {
+  const rawLimit = Number(options.limit);
+  const limit = Number.isFinite(rawLimit) ? Math.min(50, Math.max(1, Math.round(rawLimit))) : 20;
+  const currentSessionId =
+    typeof options.currentSessionId === "string" && options.currentSessionId ? options.currentSessionId : null;
+  const now = Number.isFinite(options.now) ? options.now : Date.now();
+
+  const fileById = new Map();
+  for (const item of listSessionFiles()) {
+    fileById.set(item.sessionId, { ...item, projectDir: path.basename(path.dirname(item.file)) });
+  }
+
+  const db = await openAppDb();
+  try {
+    let appearance = "dark";
+    const rows = [];
+    const seen = new Set();
+    if (db) {
+      try {
+        appearance = readAppearance(db) || "dark";
+        const dbRows = db
+          .prepare(
+            "select session_id, title, cwd, updated_at from chat_sessions where deleted_at is null order by updated_at desc limit ?",
+          )
+          .all(Math.min(limit + 40, 100));
+        for (const row of dbRows) {
+          if (!row || typeof row.session_id !== "string" || seen.has(row.session_id)) continue;
+          if (!fileById.has(row.session_id)) continue;
+          seen.add(row.session_id);
+          rows.push({
+            session_id: row.session_id,
+            title: typeof row.title === "string" ? row.title : null,
+            cwd: typeof row.cwd === "string" ? row.cwd : null,
+            updatedAtMs: Number(row.updated_at) || 0,
+          });
+          if (rows.length >= limit) break;
+        }
+        if (currentSessionId && !seen.has(currentSessionId) && fileById.has(currentSessionId)) {
+          const cur = db
+            .prepare("select session_id, title, cwd, updated_at from chat_sessions where session_id = ? and deleted_at is null")
+            .get(currentSessionId);
+          if (cur && typeof cur.session_id === "string") {
+            rows.unshift({
+              session_id: cur.session_id,
+              title: typeof cur.title === "string" ? cur.title : null,
+              cwd: typeof cur.cwd === "string" ? cur.cwd : null,
+              updatedAtMs: Number(cur.updated_at) || 0,
+            });
+            seen.add(cur.session_id);
+          }
+        }
+      } catch {
+        rows.length = 0;
+      }
+    }
+    if (!rows.length) {
+      // 应用数据库不可用或没有匹配记录时，按本地转录文件修改时间列出项目会话。
+      const fallback = [];
+      for (const item of fileById.values()) {
+        try {
+          const st = fs.statSync(item.file);
+          fallback.push({ session_id: item.sessionId, title: null, cwd: null, updatedAtMs: st.mtimeMs });
+        } catch {
+          // file vanished
+        }
+      }
+      fallback.sort((a, b) => b.updatedAtMs - a.updatedAtMs);
+      for (const row of fallback.slice(0, limit)) rows.push(row);
+    }
+
+    const sessions = [];
+    for (const row of rows) {
+      const fileItem = fileById.get(row.session_id);
+      if (!fileItem) continue;
+      let fileStat;
+      try {
+        fileStat = fs.statSync(fileItem.file);
+      } catch {
+        continue;
+      }
+      const updatedMs = row.updatedAtMs > 0 ? row.updatedAtMs : fileStat.mtimeMs;
+      const fingerprint = `${updatedMs}|${row.title || ""}|${row.cwd || ""}|${fileStat.size}|${fileStat.mtimeMs}`;
+      const cachedEntry = snapshotCache.get(row.session_id);
+      let summary;
+      let cached = false;
+      if (cachedEntry && cachedEntry.fingerprint === fingerprint) {
+        summary = { ...cachedEntry.summary };
+        cached = true;
+      } else {
+        const parsed = parseTranscriptFile(fileItem.file) || emptyParse();
+        const dbData = db ? readAppDbFrom(db, row.session_id) : emptyAppDb();
+        const stats = buildSessionStats(row.session_id, parsed, { ...dbData, appearance });
+        summary = {
+          sessionId: row.session_id,
+          title: sessionTitleOf(stats.title || row.title, row.session_id),
+          project: projectNameFrom(row.cwd, fileItem.projectDir),
+          projectPath: row.cwd || null,
+          updatedAt: new Date(updatedMs).toISOString(),
+          turns: stats.turns,
+          steps: stats.steps,
+          tokPerSec: stats.tokPerSec,
+          totalTokens: stats.totalTokens,
+          totalTokensEstimated: stats.totalTokensEstimated,
+          cacheHit: stats.cacheHit,
+          contextPercent: stats.contextPercent,
+          contextTokens: stats.contextTokens,
+          contextWindow: stats.contextWindow,
+          model: stats.model,
+        };
+        snapshotCache.set(row.session_id, { fingerprint, summary });
+        if (snapshotCache.size > SNAPSHOT_CACHE_MAX) {
+          const oldest = snapshotCache.keys().next().value;
+          if (oldest !== undefined) snapshotCache.delete(oldest);
+        }
+      }
+      const isCurrent = row.session_id === currentSessionId;
+      const active = isCurrent || now - updatedMs <= SESSION_ACTIVE_WINDOW_MS;
+      sessions.push({ ...summary, current: isCurrent, active, cached });
+    }
+
+    return {
+      appearance,
+      currentSessionId: sessions.some((session) => session.current) ? currentSessionId : null,
+      generatedAt: new Date(now).toISOString(),
+      activeWindowMinutes: SESSION_ACTIVE_WINDOW_MS / 60000,
+      sessions,
+    };
+  } finally {
+    if (db) {
+      try {
+        db.close();
+      } catch {
+        // ignore
+      }
+    }
+  }
 }

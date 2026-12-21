@@ -9,11 +9,11 @@ import path from "node:path";
 import http from "node:http";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { getSessionStats, findSessionIdByTitle } from "./stats.mjs";
+import { getSessionStats, findSessionIdByTitle, listProjectSessions } from "./stats.mjs";
 
 const RESOURCE_INLINE = "ui://qoder-token-status/status.html";
 const RESOURCE_VIEW = "ui://qoder-token-status/panel.html";
-const SERVER_INFO = { name: "qoder-token-status", version: "0.5.3" };
+const SERVER_INFO = { name: "qoder-token-status", version: "0.5.4" };
 
 const SESSION_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
 const LOCAL_HTTP_PORT = Number(process.env.QODER_TOKEN_STATUS_PORT) || 47821;
@@ -29,6 +29,14 @@ const emptySchema = { type: "object", properties: {}, additionalProperties: fals
 const snapshotSchema = {
   type: "object",
   properties: { sessionId: { type: "string", pattern: "^[A-Za-z0-9_-]{1,128}$" } },
+  additionalProperties: false,
+};
+const sessionsSchema = {
+  type: "object",
+  properties: {
+    sessionId: { type: "string", pattern: "^[A-Za-z0-9_-]{1,128}$" },
+    limit: { type: "integer", minimum: 1, maximum: 50 },
+  },
   additionalProperties: false,
 };
 
@@ -66,6 +74,15 @@ const tools = [
     title: "读取 Token 状态",
     description: "读取当前或指定会话的最新 token 统计（仅供状态栏页面自动刷新）。",
     inputSchema: snapshotSchema,
+    annotations: { readOnlyHint: true },
+    _meta: { ui: { visibility: ["app"] } },
+  },
+  {
+    name: "token_status_sessions",
+    title: "读取项目会话 Token 列表",
+    description:
+      "读取本机已打开项目会话的 token 状态列表（供插件页面按分钟刷新；已静止的会话直接返回上次活动数据）。",
+    inputSchema: sessionsSchema,
     annotations: { readOnlyHint: true },
     _meta: { ui: { visibility: ["app"] } },
   },
@@ -188,6 +205,31 @@ async function handle(request) {
             return reply({ id, result: { isError: true, content: [{ type: "text", text: "参数无效：sessionId 格式不正确。" }] } });
           }
           return reply({ id, result: await toolResult(validId ? args.sessionId : lastSessionId || null) });
+        }
+        if (name === "token_status_sessions") {
+          const keys = Object.keys(args);
+          const validId = typeof args.sessionId === "string" && SESSION_ID_RE.test(args.sessionId);
+          const validLimit = args.limit === undefined || (Number.isInteger(args.limit) && args.limit >= 1 && args.limit <= 50);
+          if (
+            keys.some((key) => key !== "sessionId" && key !== "limit") ||
+            (args.sessionId !== undefined && !validId) ||
+            !validLimit
+          ) {
+            return reply({ id, result: { isError: true, content: [{ type: "text", text: "参数无效：sessionId 或 limit 格式不正确。" }] } });
+          }
+          const data = await listProjectSessions({
+            limit: args.limit ?? 20,
+            currentSessionId: validId ? args.sessionId : lastSessionId,
+          });
+          if (data.currentSessionId) lastSessionId = data.currentSessionId;
+          const activeCount = data.sessions.filter((session) => session.active).length;
+          return reply({
+            id,
+            result: {
+              content: [{ type: "text", text: `本地项目会话 ${data.sessions.length} 个（活跃 ${activeCount} 个）。` }],
+              structuredContent: data,
+            },
+          });
         }
         return reply({ id, result: { isError: true, content: [{ type: "text", text: "未知工具。" }] } });
       } catch (error) {

@@ -1,6 +1,6 @@
 # Qoder Token 状态栏 - 主界面底部叠加层 (Windows PowerShell + WPF)
 # 不修改 Qoder 安装文件：创建一个透明的、鼠标穿透的附属窗口，作为 Qoder 主窗口
-# 的 owned window 停靠在主窗口底部中间，每 2 秒从插件的本地 HTTP 端点读取数据。
+# 的 owned window 停靠在主窗口底部中间，每 5 秒从插件的本地 HTTP 端点读取数据。
 # 仅在当前显示的是具体会话（页头标题可匹配到本地会话，含在主界面发起的任务）时
 # 才显示；初始主界面（无对话）与设置等非会话页面隐藏。
 # 悬停各段时在段上方显示与原生页脚一致的气泡说明（鼠标穿透，轮询光标位置实现）。
@@ -844,7 +844,7 @@ $win.Add_SourceInitialized({
     $script:TrackTimer.Add_Tick({ Update-Position })
     $script:TrackTimer.Start()
 
-    $script:StatsTimer.Interval = [TimeSpan]::FromMilliseconds(2000)
+    $script:StatsTimer.Interval = [TimeSpan]::FromMilliseconds(5000)
     $script:StatsTimer.Add_Tick({ Refresh-Stats })
     $script:StatsTimer.Start()
 

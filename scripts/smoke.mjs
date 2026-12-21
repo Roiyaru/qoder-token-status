@@ -4,7 +4,7 @@
 
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -97,8 +97,15 @@ function transcriptLines() {
 }
 
 await mkdir(join(homeDir, "projects", "Demo-Project"), { recursive: true });
+await mkdir(join(homeDir, "projects", "Other-Project"), { recursive: true });
 await mkdir(appDataDir, { recursive: true });
-await writeFile(join(homeDir, "projects", "Demo-Project", `${sessionId}.jsonl`), transcriptLines());
+const transcriptFile = join(homeDir, "projects", "Demo-Project", `${sessionId}.jsonl`);
+await writeFile(transcriptFile, transcriptLines());
+const oldSessionId = "sess-smoke-old";
+const oldTranscriptFile = join(homeDir, "projects", "Other-Project", `${oldSessionId}.jsonl`);
+await writeFile(oldTranscriptFile, transcriptLines());
+const oldTime = new Date(Date.UTC(2025, 11, 31, 22, 0, 0));
+await utimes(oldTranscriptFile, oldTime, oldTime);
 
 function pageScript(html) {
   const match = /<script>([\s\S]*?)<\/script>/i.exec(html);
@@ -148,6 +155,7 @@ try {
   assert.ok(rawTools.every((tool) => !tool._meta["qoder/ui"]?.entrypoints), "entry tools are hidden from non-App hosts");
   assert.ok(rawTools.some((tool) => tool.name === "open_token_status"));
   assert.deepEqual(rawTools.find((tool) => tool.name === "token_status_snapshot")._meta.ui.visibility, ["app"]);
+  assert.deepEqual(rawTools.find((tool) => tool.name === "token_status_sessions")._meta.ui.visibility, ["app"]);
 
   const openTool = rawTools.find((tool) => tool.name === "open_token_status");
   const inline = (await call("resources/read", { uri: openTool._meta.ui.resourceUri })).result.contents[0];
@@ -162,6 +170,7 @@ try {
   });
   const stats = open.result.structuredContent;
   assert.equal(stats.sessionId, sessionId);
+  assert.equal(stats.cached, false, "first snapshot computes fresh metrics");
   assert.equal(stats.turns, 2, "two human prompts");
   assert.equal(stats.steps, 3, "three model responses");
   assert.ok(stats.tokPerSec > 0, "generation speed estimated from timestamps");
@@ -174,9 +183,11 @@ try {
 
   const snap = await call("tools/call", { name: "token_status_snapshot", arguments: {} });
   assert.equal(snap.result.structuredContent.sessionId, sessionId, "snapshot reuses the last opened session");
+  assert.equal(snap.result.structuredContent.cached, true, "unchanged snapshot reuses cached stats");
 
   const explicit = await call("tools/call", { name: "token_status_snapshot", arguments: { sessionId } });
   assert.equal(explicit.result.structuredContent.turns, 2);
+  assert.equal(explicit.result.structuredContent.cached, true);
 
   // Local HTTP endpoint used by the main-window overlay
   const httpStats = await fetch(`http://127.0.0.1:${httpPort}/stats`);
@@ -223,6 +234,80 @@ try {
     assert.deepEqual(page._meta["qoder/ui"], { availableDisplayModes: ["inline", "fullscreen"], preferredDisplayMode: "fullscreen" });
   }
 
+  // --- Local project session list (minute-level page data + idle snapshot cache) ---
+  for (const bad of [{ limit: 0 }, { limit: 51 }, { limit: 1.5 }, { sessionId: "../evil" }, { extra: 1 }]) {
+    const badList = await call("tools/call", { name: "token_status_sessions", arguments: bad });
+    assert.equal(badList.result.isError, true, `invalid session list arguments rejected: ${JSON.stringify(bad)}`);
+  }
+  const list1 = await call("tools/call", { name: "token_status_sessions", arguments: { sessionId } });
+  const data1 = list1.result.structuredContent;
+  assert.equal(data1.sessions.length, 2, "lists local project sessions");
+  assert.equal(data1.currentSessionId, sessionId);
+  assert.match(list1.result.content[0].text, /2 个/);
+  const first1 = data1.sessions[0];
+  assert.equal(first1.sessionId, sessionId);
+  assert.equal(first1.current, true);
+  assert.equal(first1.active, true);
+  assert.equal(first1.cached, false, "first read computes fresh metrics");
+  assert.equal(first1.project, "Demo-Project");
+  assert.equal(first1.turns, 2);
+  assert.equal(first1.steps, 3);
+  assert.ok(first1.tokPerSec > 0);
+  assert.ok(first1.totalTokens > 0);
+  assert.match(first1.title, /^会话 sess-smo/);
+  const old1 = data1.sessions[1];
+  assert.equal(old1.sessionId, oldSessionId);
+  assert.equal(old1.active, false, "old session is marked inactive");
+  assert.equal(old1.cached, false);
+  assert.equal(old1.project, "Other-Project");
+
+  const limited = await call("tools/call", { name: "token_status_sessions", arguments: { limit: 1, sessionId } });
+  assert.equal(limited.result.structuredContent.sessions.length, 1, "limit caps the session list");
+  assert.equal(limited.result.structuredContent.sessions[0].cached, true, "unchanged session reuses cached snapshot");
+
+  const list2 = await call("tools/call", { name: "token_status_sessions", arguments: { sessionId } });
+  const data2 = list2.result.structuredContent;
+  assert.equal(data2.sessions[0].cached, true, "unchanged active session reuses cached snapshot");
+  assert.equal(data2.sessions[0].turns, 2);
+  assert.equal(data2.sessions[1].cached, true, "inactive session reuses last active snapshot");
+  assert.equal(data2.sessions[1].active, false);
+
+  const t = (ms) => new Date(Date.UTC(2026, 0, 1, 0, 0, 0, ms)).toISOString();
+  const extraLines = [
+    JSON.stringify({
+      type: "user",
+      uuid: "u4",
+      timestamp: t(9000),
+      origin: { kind: "human" },
+      requestSetId: "turn-3",
+      message: { role: "user", content: [{ type: "text", text: "再看一下测试脚本。" }] },
+    }),
+    JSON.stringify({
+      type: "assistant",
+      uuid: "a5",
+      parentUuid: "u4",
+      timestamp: t(11000),
+      message: { role: "assistant", content: [{ type: "text", text: "测试脚本已覆盖。" }], stop_reason: "end_turn" },
+    }),
+  ].join("\n");
+  await writeFile(transcriptFile, transcriptLines() + extraLines + "\n");
+  const list3 = await call("tools/call", { name: "token_status_sessions", arguments: { sessionId } });
+  const data3 = list3.result.structuredContent;
+  assert.equal(data3.sessions[0].cached, false, "changed active session is recomputed");
+  assert.equal(data3.sessions[0].turns, 3);
+  assert.equal(data3.sessions[0].active, true);
+  assert.equal(data3.sessions[1].cached, true, "idle session is not refreshed when another session changes");
+  assert.equal(data3.sessions[1].active, false);
+
+  const snapAfter = await call("tools/call", { name: "token_status_snapshot", arguments: { sessionId } });
+  const snapAfterData = snapAfter.result.structuredContent;
+  assert.equal(snapAfterData.cached, false, "changed session snapshot is recomputed");
+  assert.equal(snapAfterData.turns, 3);
+  const snapAgain = await call("tools/call", { name: "token_status_snapshot", arguments: { sessionId } });
+  assert.equal(snapAgain.result.structuredContent.cached, true, "idle session snapshot reuses last active data");
+  assert.equal(snapAgain.result.structuredContent.updatedAt, snapAfterData.updatedAt);
+  assert.equal(snapAgain.result.structuredContent.turns, 3);
+
   // --- Page script against a simulated host ---
   const nodes = new Map();
   const events = new Map();
@@ -247,6 +332,7 @@ try {
       getBoundingClientRect() {
         return { height: 36 };
       },
+      innerHTML: "",
     };
     return node;
   };
@@ -264,7 +350,12 @@ try {
       events.delete(name);
     },
   };
-  const document = { querySelector: node, documentElement: { dataset: {} } };
+  const document = {
+    querySelector: node,
+    documentElement: { dataset: {} },
+    visibilityState: "visible",
+    addEventListener() {},
+  };
   const env = {
     window,
     document,
@@ -276,9 +367,9 @@ try {
     clearTimeout(key) {
       timers.delete(key);
     },
-    setInterval(fn) {
+    setInterval(fn, ms) {
       const key = ++timerId;
-      intervals.set(key, fn);
+      intervals.set(key, { fn, ms });
       return key;
     },
     clearInterval(key) {
@@ -339,8 +430,9 @@ try {
   assert.ok(sent.some((message) => message.method === "ui/notifications/size-changed" && message.params.height === 36));
   assert.equal(intervals.size, 1, "polling interval registered");
 
-  const tick = [...intervals.values()][0];
-  tick();
+  const intervalEntry = [...intervals.values()][0];
+  assert.equal(intervalEntry.ms, 60000, "page polls once per minute");
+  intervalEntry.fn();
   const secondPoll = sent.filter((message) => message.method === "tools/call").at(-1);
   assert.notEqual(secondPoll.id, firstPoll.id);
   assert.equal(JSON.stringify(secondPoll.params.arguments), JSON.stringify({ sessionId }));
@@ -362,6 +454,86 @@ try {
   assert.equal(node("#root").dataset.mode, "inline");
   assert.equal(node("#turns").textContent, "2", "state survives context changes");
 
+  // Fullscreen view: local project session list, cached idle sessions, HTML escaping.
+  deliver({ method: "ui/notifications/host-context-changed", params: { theme: "dark", displayMode: "fullscreen" } });
+  assert.equal(node("#root").dataset.mode, "fullscreen");
+  document.visibilityState = "hidden";
+  const callsWhileHidden = sent.filter((message) => message.method === "tools/call").length;
+  intervalEntry.fn();
+  await flush();
+  assert.equal(sent.filter((message) => message.method === "tools/call").length, callsWhileHidden, "hidden page skips polling");
+  document.visibilityState = "visible";
+  intervalEntry.fn();
+  await flush();
+  const listPoll = sent.filter((message) => message.method === "tools/call").at(-1);
+  assert.notEqual(listPoll.id, secondPoll.id);
+  assert.equal(listPoll.params.name, "token_status_sessions");
+  assert.equal(JSON.stringify(listPoll.params.arguments), JSON.stringify({ sessionId }));
+  const listSample = {
+    appearance: "dark",
+    currentSessionId: sessionId,
+    generatedAt: "2026-01-01T00:05:00.000Z",
+    activeWindowMinutes: 10,
+    sessions: [
+      {
+        sessionId,
+        title: "演示会话",
+        project: "Demo-Project",
+        projectPath: "D:\\Demo\\Project",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+        turns: 2,
+        steps: 265,
+        tokPerSec: 56.4,
+        totalTokens: 46300000,
+        totalTokensEstimated: false,
+        cacheHit: 0.99,
+        contextPercent: 0.25,
+        contextTokens: 250000,
+        contextWindow: 1000000,
+        current: true,
+        active: true,
+        cached: true,
+      },
+      {
+        sessionId: "sess-old",
+        title: "旧会话 <b>",
+        project: "Other-Project",
+        projectPath: "D:\\Demo\\Other",
+        updatedAt: "2025-12-31T22:00:00.000Z",
+        turns: 1,
+        steps: 2,
+        tokPerSec: 20,
+        totalTokens: 1200,
+        totalTokensEstimated: true,
+        cacheHit: 0.5,
+        contextPercent: 0.82,
+        contextTokens: 82000,
+        contextWindow: 100000,
+        current: false,
+        active: false,
+        cached: true,
+      },
+    ],
+  };
+  deliver({ id: listPoll.id, result: { content: [{ type: "text", text: "ok" }], structuredContent: listSample } });
+  await flush();
+  assert.equal(node("#error").hidden, true);
+  assert.match(node("#panel-updated").textContent, /更新于/);
+  assert.equal(node("#current-card").hidden, false);
+  assert.match(node("#current-card").innerHTML, /演示会话/);
+  assert.match(node("#current-card").innerHTML, /46\.3M/);
+  const listHtml = node("#sessions").innerHTML;
+  assert.match(listHtml, /Demo-Project/);
+  assert.match(listHtml, /Other-Project/);
+  assert.match(listHtml, /1 个会话/);
+  assert.match(listHtml, /当前/);
+  assert.match(listHtml, /上次活跃/);
+  assert.match(listHtml, /旧会话 &lt;b&gt;/);
+  assert.ok(!listHtml.includes("<b>"), "session titles are escaped");
+  assert.equal(node("#panel-empty").hidden, true);
+  deliver({ method: "ui/notifications/host-context-changed", params: { theme: "light", displayMode: "inline" } });
+  assert.equal(node("#root").dataset.mode, "inline");
+
   deliver({ id: "close", method: "ui/resource-teardown" });
   await flush();
   assert.equal(intervals.size, 0, "polling stopped on teardown");
@@ -369,7 +541,7 @@ try {
   assert.equal(events.size, 0, "window listeners removed on teardown");
 
   console.log(
-    "Passed: MCP tools/resources, argument validation, transcript metrics fixture, entrypoints, page handshake, initial render, polling refresh, error state, theme/fullscreen handling, and teardown cleanup.",
+    "Passed: MCP tools/resources, argument validation, transcript metrics fixture, local project session list and idle snapshot cache, entrypoints, page handshake, initial render, minute-level polling refresh, fullscreen session list, error state, theme/fullscreen handling, and teardown cleanup.",
   );
 } finally {
   for (const item of pending.values()) clearTimeout(item.timer);
