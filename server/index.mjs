@@ -13,7 +13,7 @@ import { getSessionStats, findSessionIdByTitle, listProjectSessions, getProjectS
 
 const RESOURCE_INLINE = "ui://qoder-token-status/status.html";
 const RESOURCE_VIEW = "ui://qoder-token-status/panel.html";
-const SERVER_INFO = { name: "qoder-token-status", version: "0.5.5" };
+const SERVER_INFO = { name: "qoder-token-status", version: "0.5.6" };
 
 const SESSION_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
 const LOCAL_HTTP_PORT = Number(process.env.QODER_TOKEN_STATUS_PORT) || 47821;

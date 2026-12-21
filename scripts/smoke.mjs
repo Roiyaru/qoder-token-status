@@ -252,6 +252,9 @@ try {
   assert.equal(first1.current, true);
   assert.equal(first1.active, true);
   assert.equal(first1.cached, false, "first read computes fresh metrics");
+  assert.equal(first1.modelDisplay, "Demo-Model");
+  assert.equal(first1.modelSwitched, false);
+  assert.equal(first1.reasoningEffort, null);
   assert.equal(first1.project, "Demo-Project");
   assert.equal(first1.turns, 2);
   assert.equal(first1.steps, 3);
@@ -277,6 +280,7 @@ try {
 
   const t = (ms) => new Date(Date.UTC(2026, 0, 1, 0, 0, 0, ms)).toISOString();
   const extraLines = [
+    JSON.stringify({ type: "runtime-config", contextWindow: 100000, model: "demo-model-v2", reasoningEffort: "high", timestamp: t(8500) }),
     JSON.stringify({
       type: "user",
       uuid: "u4",
@@ -299,6 +303,10 @@ try {
   assert.equal(data3.sessions[0].cached, false, "changed active session is recomputed");
   assert.equal(data3.sessions[0].turns, 3);
   assert.equal(data3.sessions[0].active, true);
+  assert.equal(data3.sessions[0].modelDisplay, "Demo-Model-V2");
+  assert.equal(data3.sessions[0].reasoningEffort, "high");
+  assert.equal(data3.sessions[0].modelSwitched, true, "model switch during task is detected");
+  assert.equal(data3.sessions[1].modelSwitched, false);
   assert.equal(data3.sessions[1].cached, true, "idle session is not refreshed when another session changes");
   assert.equal(data3.sessions[1].active, false);
 
@@ -526,6 +534,9 @@ try {
         contextPercent: 0.25,
         contextTokens: 250000,
         contextWindow: 1000000,
+        modelDisplay: "DeepSeek-V4.1-Flash-1214",
+        reasoningEffort: "high",
+        modelSwitched: true,
         current: true,
         active: true,
         cached: true,
@@ -551,6 +562,9 @@ try {
         contextPercent: 0.82,
         contextTokens: 82000,
         contextWindow: 100000,
+        modelDisplay: "DeepSeek-Flash",
+        reasoningEffort: "low",
+        modelSwitched: false,
         current: false,
         active: false,
         cached: true,
@@ -569,6 +583,9 @@ try {
   assert.match(listHtml, /当前/);
   assert.match(listHtml, /未活跃/);
   assert.match(listHtml, /最近活跃 \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/, "activity times use unified wording with date and local time");
+  assert.match(listHtml, /model-seg[\s\S]*DeepSeek-V4\.1-Flash-1214[\s\S]*高/);
+  assert.match(listHtml, /任务过程中曾切换过模型/);
+  assert.ok(!listHtml.includes("⚡"), "no lightning icon in model label");
   assert.ok(!listHtml.includes("上次活跃") && !listHtml.includes("最近活动"), "activity wording is unified");
   assert.match(listHtml, /旧会话 &lt;b&gt;/);
   assert.ok(!listHtml.includes("<b>"), "session titles are escaped");
@@ -653,6 +670,8 @@ try {
   assert.match(enHtml, /Idle/);
   assert.match(enHtml, /This session summary/);
   assert.match(enHtml, /This project: 2 local sessions/);
+  assert.match(enHtml, /DeepSeek-V4\.1-Flash-1214[\s\S]*High/);
+  assert.match(enHtml, /Model switched during this task/);
   assert.ok(!enHtml.includes("上下文压缩次数") && !enHtml.includes("请求总次数") && !enHtml.includes("最近活跃"), "English labels replace Chinese UI text");
   deliver({ method: "ui/notifications/host-context-changed", params: { theme: "light", displayMode: "inline", locale: "zh-CN" } });
   assert.equal(node("#root").dataset.mode, "inline");

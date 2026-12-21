@@ -154,6 +154,36 @@ function ringSvg(ctxPct) {
   };
 }
 
+function effortLabel(key) {
+  if (!key) return "";
+  const maps = {
+    zh: { high: "高", max: "最大", xhigh: "超高", medium: "中", low: "低", minimal: "最小", none: "无", off: "关闭", on: "开启" },
+    en: { high: "High", max: "Max", xhigh: "Extra High", medium: "Medium", low: "Low", minimal: "Minimal", none: "None", off: "Off", on: "On" },
+  };
+  const active = maps[lang] || maps.zh;
+  const raw = String(key).trim();
+  return active[raw.toLowerCase()] || raw;
+}
+
+function modelSegmentHTML(stats) {
+  const name = typeof stats?.modelDisplay === "string" ? stats.modelDisplay.trim() : "";
+  if (!name) return "";
+  const effort = effortLabel(stats.reasoningEffort);
+  const switched = Boolean(stats.modelSwitched);
+  const switchedText = T("任务过程中曾切换过模型", "Model switched during this task");
+  const title = T(
+    `当前模型：${name}${effort ? ` · 思考强度：${effort}` : ""}${switched ? `（${switchedText}）` : ""}`,
+    `Current model: ${name}${effort ? ` · Thinking effort: ${effort}` : ""}${switched ? ` (${switchedText})` : ""}`,
+  );
+  return (
+    `<span class="seg model-seg" title="${escapeHtml(title)}">` +
+    `<span class="model-name">${escapeHtml(name)}</span>` +
+    (effort ? `<span class="model-effort">${escapeHtml(effort)}</span>` : "") +
+    (switched ? `<span class="model-switched">${escapeHtml(switchedText)}</span>` : "") +
+    `</span>`
+  );
+}
+
 function barHTML(stats) {
   const n = normalizeStats(stats);
   const ring = ringSvg(n.ctxPct);
@@ -170,6 +200,7 @@ function barHTML(stats) {
     `<span class="seg" data-level="ok">${ICON_GAUGE}<span>${escapeHtml(first)}</span></span>` +
     `<span class="seg">${ICON_DB}<span>${escapeHtml(second)}</span></span>` +
     `<span class="seg" data-level="${ring.level}">${ring.html}<span>${n.ctxTxt}</span></span>` +
+    modelSegmentHTML(stats) +
     `</div>`
   );
 }
@@ -640,7 +671,7 @@ if (window.parent === window) {
 } else {
   request("ui/initialize", {
     protocolVersion: "2026-01-26",
-    appInfo: { name: "qoder-token-status", version: "0.5.5" },
+    appInfo: { name: "qoder-token-status", version: "0.5.6" },
     appCapabilities: { availableDisplayModes: ["inline", "fullscreen"] },
   })
     .then((result) => {

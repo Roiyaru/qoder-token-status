@@ -91,6 +91,8 @@ function emptyParse() {
     ctxTokens: 0,
     contextWindow: 0,
     model: null,
+    modelHistory: [],
+    reasoningEffort: null,
     realCacheRead: 0,
     realInputTotal: 0,
     turnsList: [],
@@ -145,7 +147,11 @@ export function parseTranscriptText(text) {
     }
     if (entry.type === "runtime-config") {
       if (Number.isFinite(entry.contextWindow) && entry.contextWindow > 0) s.contextWindow = entry.contextWindow;
-      if (typeof entry.model === "string" && entry.model && entry.model !== "auto") s.model = entry.model;
+      if (typeof entry.model === "string" && entry.model && entry.model !== "auto") {
+        s.model = entry.model;
+        if (!s.modelHistory.includes(entry.model)) s.modelHistory.push(entry.model);
+      }
+      if (typeof entry.reasoningEffort === "string" && entry.reasoningEffort) s.reasoningEffort = entry.reasoningEffort;
       continue;
     }
     if (entry.type !== "user" && entry.type !== "assistant") continue;
@@ -332,6 +338,7 @@ function emptyAppDb() {
     available: false,
     title: null,
     modelKey: null,
+    reasoningEffort: null,
     contextPct: null,
     contextWindow: 0,
     completedTurns: [],
@@ -408,8 +415,11 @@ function readAppDbFrom(db, sessionId) {
       out.compactionCount = 0;
     }
     if (out.modelKey) {
-      const pref = db.prepare("select context_window from chat_model_preferences where model_key = ?").get(out.modelKey);
+      const pref = db
+        .prepare("select context_window, reasoning_effort from chat_model_preferences where model_key = ?")
+        .get(out.modelKey);
       if (pref && Number.isFinite(pref.context_window) && pref.context_window > 0) out.contextWindow = pref.context_window;
+      if (pref && typeof pref.reasoning_effort === "string" && pref.reasoning_effort) out.reasoningEffort = pref.reasoning_effort;
     }
   } catch {
     // tables missing on older builds: transcript estimates still work
@@ -521,6 +531,8 @@ function buildSessionStats(sessionId, transcript, db) {
     contextTokens: contextPercent == null || !contextWindow ? null : Math.round(contextPercent * contextWindow),
     contextWindow: contextWindow || null,
     model: transcript.model || db.modelKey || null,
+    modelHistory: transcript.modelHistory.slice(),
+    reasoningEffort: transcript.reasoningEffort || db.reasoningEffort || null,
     appearance: db.appearance || "dark",
     updatedAt: new Date().toISOString(),
   };
@@ -678,6 +690,136 @@ function sessionProjectKey(cwd, dirName) {
   return typeof cwd === "string" && cwd.trim() ? cwd.trim() : dirName || "本地项目";
 }
 
+let modelTextsCache = { stamp: "", names: new Map(), effortLabels: { en: {}, zh: {} } };
+// 读取 Qoder 自身缓存的模型显示名与思考强度文案（dynamic-texts.json），保证显示与客户端一致。
+function getQoderModelTexts() {
+  let stamp = "";
+  let file = "";
+  try {
+    file = path.join(qoderHome(), ".auth", "dynamic-texts.json");
+    stamp = `${file}|${fs.statSync(file).mtimeMs}|${fs.statSync(file).size}`;
+  } catch {
+    return modelTextsCache;
+  }
+  if (modelTextsCache.stamp === stamp) return modelTextsCache;
+  const names = new Map();
+  const effortLabels = { en: {}, zh: {} };
+  try {
+    const data = JSON.parse(fs.readFileSync(file, "utf8"));
+    const locales = data && typeof data.locales === "object" ? data.locales : {};
+    for (const localeKey of ["en", "zh-CN", "zh"]) {
+      const locale = locales[localeKey];
+      if (!locale || typeof locale !== "object") continue;
+      for (const [key, value] of Object.entries(locale)) {
+        if (typeof value !== "string") continue;
+        const item = /^modelSelector\.item\.([^.]+)$/.exec(key);
+        if (item && !names.has(item[1])) names.set(item[1], value);
+        const label = /^modelSelector\.runtimeLabel\.([^.]+)$/.exec(key);
+        if (label) {
+          const target = localeKey === "en" ? effortLabels.en : effortLabels.zh;
+          if (!target[label[1]]) target[label[1]] = value;
+        }
+      }
+    }
+  } catch {
+    // fall back to heuristic names
+  }
+  modelTextsCache = { stamp, names, effortLabels };
+  return modelTextsCache;
+}
+
+const MODEL_BRANDS = { deepseek: "DeepSeek", qwen: "Qwen", glm: "GLM", kimi: "Kimi", mimo: "MiMo", claude: "Claude", gemini: "Gemini", gpt: "GPT", gpt5: "GPT-5" };
+function humanizeModelSlug(slug) {
+  let text = String(slug || "").trim();
+  text = text.replace(/[-_](?:tp|pg|intl|global)$/i, "");
+  const parts = text.split(/[-_]+/).filter(Boolean);
+  const formatted = parts.map((part) => {
+    const lower = part.toLowerCase();
+    for (const brand of Object.keys(MODEL_BRANDS)) {
+      if (lower === brand) return MODEL_BRANDS[brand];
+      if (lower.startsWith(brand) && /^[0-9.]/.test(lower.slice(brand.length))) {
+        return MODEL_BRANDS[brand] + lower.slice(brand.length);
+      }
+    }
+    if (/^v[0-9.]/.test(lower)) return "V" + part.slice(1);
+    return part.charAt(0).toUpperCase() + part.slice(1);
+  });
+  return formatted.join("-");
+}
+
+function parseEffortsJson(raw) {
+  if (typeof raw !== "string" || !raw.trim()) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((item) => typeof item === "string" && item) : [];
+  } catch {
+    return [];
+  }
+}
+
+function getModelCatalog(db) {
+  const catalog = new Map();
+  if (!db) return catalog;
+  try {
+    for (const row of db
+      .prepare("select profile_id, model_key, model_display_name, efforts_json from byok_model_profiles")
+      .all()) {
+      if (!row || typeof row.profile_id !== "string") continue;
+      catalog.set(row.profile_id, {
+        slug: typeof row.model_key === "string" ? row.model_key : null,
+        displayName: typeof row.model_display_name === "string" && row.model_display_name.trim() ? row.model_display_name.trim() : null,
+        efforts: parseEffortsJson(row.efforts_json),
+      });
+    }
+  } catch {
+    // optional table
+  }
+  try {
+    for (const row of db
+      .prepare("select config_id, model_key, efforts_json from byok_model_capability_metadata")
+      .all()) {
+      if (!row || typeof row.config_id !== "string") continue;
+      const existing = catalog.get(row.config_id) || {};
+      const efforts = existing.efforts && existing.efforts.length ? existing.efforts : parseEffortsJson(row.efforts_json);
+      catalog.set(row.config_id, {
+        ...existing,
+        slug: existing.slug || (typeof row.model_key === "string" ? row.model_key : null),
+        efforts,
+      });
+    }
+  } catch {
+    // optional table
+  }
+  return catalog;
+}
+
+function resolveModelInfo({ dbModel, transcriptModel, history, transcriptEffort, prefEffort, catalog, builtinNames }) {
+  const norm = (value) => (typeof value === "string" ? value.trim().replace(/^byok:/i, "") : "");
+  const models = [];
+  for (const raw of [...(Array.isArray(history) ? history : []), transcriptModel, dbModel]) {
+    const item = norm(raw);
+    if (item && item !== "auto" && !models.includes(item)) models.push(item);
+  }
+  const dbNorm = norm(dbModel);
+  const latest = dbNorm && dbNorm !== "auto" ? dbNorm : models.length ? models[models.length - 1] : null;
+  const switched = models.length > 1;
+  if (!latest) {
+    return { modelDisplay: null, reasoningEffort: transcriptEffort || prefEffort || null, modelSwitched: false };
+  }
+  const entry = catalog.get(latest) || catalog.get(norm(dbModel)) || null;
+  let display = entry && entry.displayName ? entry.displayName : null;
+  const efforts = entry && Array.isArray(entry.efforts) ? entry.efforts : [];
+  if (!display && entry && entry.slug) {
+    display = builtinNames.get(entry.slug) || builtinNames.get(entry.slug.toLowerCase()) || humanizeModelSlug(entry.slug);
+  }
+  if (!display) {
+    display = builtinNames.get(latest) || builtinNames.get(latest.toLowerCase()) || humanizeModelSlug(latest);
+  }
+  let effort = transcriptEffort || prefEffort || null;
+  if (!effort && efforts.length) effort = efforts[0];
+  return { modelDisplay: display || null, reasoningEffort: effort || null, modelSwitched: switched };
+}
+
 export async function listProjectSessions(options = {}) {
   const rawLimit = Number(options.limit);
   const limit = Number.isFinite(rawLimit) ? Math.min(200, Math.max(1, Math.round(rawLimit))) : 20;
@@ -694,6 +836,8 @@ export async function listProjectSessions(options = {}) {
 
   const db = await openAppDb();
   try {
+    const modelCatalog = db ? getModelCatalog(db) : new Map();
+    const modelTexts = getQoderModelTexts();
     let appearance = "dark";
     const rows = [];
     const seen = new Set();
@@ -702,7 +846,7 @@ export async function listProjectSessions(options = {}) {
         appearance = readAppearance(db) || "dark";
         const dbRows = db
           .prepare(
-            "select session_id, title, cwd, updated_at from chat_sessions where deleted_at is null order by updated_at desc limit 500",
+            "select session_id, title, cwd, updated_at, model from chat_sessions where deleted_at is null order by updated_at desc limit 500",
           )
           .all();
         for (const row of dbRows) {
@@ -717,6 +861,7 @@ export async function listProjectSessions(options = {}) {
             session_id: row.session_id,
             title: typeof row.title === "string" ? row.title : null,
             cwd,
+            model: typeof row.model === "string" ? row.model : null,
             updatedAtMs: Number(row.updated_at) || 0,
             projectKey,
           });
@@ -724,7 +869,7 @@ export async function listProjectSessions(options = {}) {
         }
         if (!targetProjectKey && currentSessionId && !seen.has(currentSessionId) && fileById.has(currentSessionId)) {
           const cur = db
-            .prepare("select session_id, title, cwd, updated_at from chat_sessions where session_id = ? and deleted_at is null")
+            .prepare("select session_id, title, cwd, updated_at, model from chat_sessions where session_id = ? and deleted_at is null")
             .get(currentSessionId);
           if (cur && typeof cur.session_id === "string") {
             const cwd = typeof cur.cwd === "string" ? cur.cwd : null;
@@ -732,6 +877,7 @@ export async function listProjectSessions(options = {}) {
               session_id: cur.session_id,
               title: typeof cur.title === "string" ? cur.title : null,
               cwd,
+              model: typeof cur.model === "string" ? cur.model : null,
               updatedAtMs: Number(cur.updated_at) || 0,
               projectKey: sessionProjectKey(cwd, fileById.get(cur.session_id).projectDir),
             });
@@ -750,7 +896,7 @@ export async function listProjectSessions(options = {}) {
         if (targetProjectKey && projectKey !== targetProjectKey) continue;
         try {
           const st = fs.statSync(item.file);
-          fallback.push({ session_id: item.sessionId, title: null, cwd: null, updatedAtMs: st.mtimeMs, projectKey });
+          fallback.push({ session_id: item.sessionId, title: null, cwd: null, model: null, updatedAtMs: st.mtimeMs, projectKey });
         } catch {
           // file vanished
         }
@@ -771,7 +917,7 @@ export async function listProjectSessions(options = {}) {
       }
       const updatedMs = row.updatedAtMs > 0 ? row.updatedAtMs : fileStat.mtimeMs;
       const projectKey = row.projectKey || sessionProjectKey(row.cwd, fileItem.projectDir);
-      const fingerprint = `${updatedMs}|${row.title || ""}|${row.cwd || ""}|${fileStat.size}|${fileStat.mtimeMs}`;
+      const fingerprint = `${updatedMs}|${row.title || ""}|${row.cwd || ""}|${row.model || ""}|${fileStat.size}|${fileStat.mtimeMs}`;
       const cachedEntry = snapshotCache.get(row.session_id);
       let summary;
       let cached = false;
@@ -782,6 +928,15 @@ export async function listProjectSessions(options = {}) {
         const parsed = parseTranscriptFile(fileItem.file) || emptyParse();
         const dbData = db ? readAppDbFrom(db, row.session_id) : emptyAppDb();
         const stats = buildSessionStats(row.session_id, parsed, { ...dbData, appearance });
+        const modelInfo = resolveModelInfo({
+          dbModel: row.model || dbData.modelKey,
+          transcriptModel: parsed.model,
+          history: parsed.modelHistory,
+          transcriptEffort: parsed.reasoningEffort,
+          prefEffort: dbData.reasoningEffort,
+          catalog: modelCatalog,
+          builtinNames: modelTexts.names,
+        });
         summary = {
           sessionId: row.session_id,
           title: sessionTitleOf(stats.title || row.title, row.session_id),
@@ -807,6 +962,9 @@ export async function listProjectSessions(options = {}) {
           contextTokens: stats.contextTokens,
           contextWindow: stats.contextWindow,
           model: stats.model,
+          modelDisplay: modelInfo.modelDisplay,
+          reasoningEffort: modelInfo.reasoningEffort,
+          modelSwitched: modelInfo.modelSwitched,
         };
         snapshotCache.set(row.session_id, { fingerprint, summary });
         if (snapshotCache.size > SNAPSHOT_CACHE_MAX) {

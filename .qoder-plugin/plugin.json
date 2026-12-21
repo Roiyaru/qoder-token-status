@@ -1,7 +1,7 @@
 {
   "name": "qoder-token-status",
   "displayName": "Token 状态栏",
-  "version": "0.5.5",
+  "version": "0.5.6",
   "description": "Real-time token status bar for the current Qoder session: turns/steps, tok/s, total and input/output tokens, cache hit rate and context usage, with a local project session overview and per-project/per-session summaries; on Windows a self-adaptive status bar also docks at the bottom of the main window. Fully local read-only statistics with no cloud dependency.",
   "descriptionZh": "在 Qoder 中实时显示当前会话的 token 状态栏：轮/步、tok/s、累计 token、缓存命中率与上下文占用；Windows 下同时在主界面底部中间显示同款自适应状态条，全程本地只读统计、无云端依赖。",
   "author": {

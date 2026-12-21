@@ -9,7 +9,7 @@
 [简体中文](README.md) · [English](README.en.md)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-0.5.5-blue.svg)](dist/qoder-token-status-0.5.5.zip)
+[![Version](https://img.shields.io/badge/version-0.5.6-blue.svg)](dist/qoder-token-status-0.5.6.zip)
 [![Platform](https://img.shields.io/badge/Qoder%20CN-Desktop%20%C2%B7%20Windows-lightgrey.svg)](#兼容性与已知限制)
 [![Local only](https://img.shields.io/badge/network-localhost%20only-success.svg)](#隐私与网络)
 
@@ -45,6 +45,7 @@
   - 鼠标碰到任一分段立即在该分段正上方弹出与原生页脚同款的气泡说明，不遮挡状态条本身；移出即隐藏。
 - **本地项目会话总览（侧栏独立视图）**
   - 列出本机已打开项目的会话数据：所属项目、会话标题、最近活跃时间（本地系统时区，含日期）、轮数与步数、tok/s、累计 token、缓存命中率与上下文占用；当前会话在列表中高亮标记，按项目分组居中展示。
+  - 每个会话行的上下文占用百分比右侧显示当前实际工作模型名称与思考强度（以 Qoder 显示为准）；若任务过程中切换过模型，以最新模型为准并附带「任务过程中曾切换过模型」提示；项目级汇总卡片不显示模型信息。
   - 点击任意项目标题可展开该项目的独立汇总卡片：Token 合计（附总缓存与命中率）、输入 Token（附输入缓存）、输出 Token、请求总次数/总步数、上下文压缩次数，以及平均 / 最大 / 最小 tok/s；每个项目只统计自身的本地会话。
   - 点击任意会话卡片可在其下方展开该会话自己的同类汇总卡片，互不混淆。
   - 界面完整支持中英文：Qoder 界面为英文时自动切换英文 UI（页面、叠加条状态栏与提示），英文文案自动换行不截断、不重叠。
@@ -83,7 +84,7 @@
 
 ### 方式一：直接导入安装包（推荐）
 
-1. 下载 [`dist/qoder-token-status-0.5.5.zip`](dist/qoder-token-status-0.5.5.zip)。
+1. 下载 [`dist/qoder-token-status-0.5.6.zip`](dist/qoder-token-status-0.5.6.zip)。
 2. 在 Qoder CN 的扩展 / 插件管理中以**本地插件 ZIP** 导入并启用（或通过 Qoder 设置中的本地插件安装能力导入）。
 3. 重启 Qoder 或在 Extensions 视图重载插件，主界面底部状态条会自动出现。
 
