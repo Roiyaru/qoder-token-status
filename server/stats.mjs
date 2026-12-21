@@ -86,6 +86,8 @@ function emptyParse() {
     inputTokens: 0,
     cachedTokens: 0,
     genMs: 0,
+    minStepSpeed: null,
+    maxStepSpeed: null,
     ctxTokens: 0,
     contextWindow: 0,
     model: null,
@@ -117,7 +119,16 @@ export function parseTranscriptText(text) {
       s.realCacheRead += c.realCacheRead;
       s.realInputTotal += c.realIn;
     }
-    if (c.durationMs > 0) s.genMs += c.durationMs;
+    if (c.durationMs > 0) {
+      s.genMs += c.durationMs;
+      if (out > 0) {
+        const speed = out / (c.durationMs / 1000);
+        if (Number.isFinite(speed) && speed > 0) {
+          if (s.minStepSpeed === null || speed < s.minStepSpeed) s.minStepSpeed = speed;
+          if (s.maxStepSpeed === null || speed > s.maxStepSpeed) s.maxStepSpeed = speed;
+        }
+      }
+    }
     if (curTurn) {
       curTurn.estTotal += inp + out;
       curTurn.steps += 1;
@@ -317,7 +328,16 @@ export async function findSessionIdByTitle(title) {
 }
 
 function emptyAppDb() {
-  return { available: false, title: null, modelKey: null, contextPct: null, contextWindow: 0, completedTurns: [], appearance: null };
+  return {
+    available: false,
+    title: null,
+    modelKey: null,
+    contextPct: null,
+    contextWindow: 0,
+    completedTurns: [],
+    compactionCount: 0,
+    appearance: null,
+  };
 }
 
 async function openAppDb() {
@@ -378,6 +398,14 @@ function readAppDbFrom(db, sessionId) {
       if (Number.isFinite(tokens) && tokens > 0) {
         out.completedTurns.push({ turnId: String(row.turn_id || ""), tokens });
       }
+    }
+    try {
+      const compaction = db
+        .prepare("select count(*) as n from chat_session_messages where session_id = ? and is_compaction_boundary = 1")
+        .get(sessionId);
+      out.compactionCount = Number(compaction?.n) || 0;
+    } catch {
+      out.compactionCount = 0;
     }
     if (out.modelKey) {
       const pref = db.prepare("select context_window from chat_model_preferences where model_key = ?").get(out.modelKey);
@@ -465,6 +493,13 @@ function buildSessionStats(sessionId, transcript, db) {
   if (db.contextPct != null) contextPercent = clamp(db.contextPct, 0, 1);
   else if (contextWindow > 0) contextPercent = clamp(transcript.ctxTokens / contextWindow, 0, 1);
 
+  // 将转录估算的输入/输出按累计 token 折算，保证展示的输入 + 输出 = 总 token。
+  const estBase = transcript.inputTokens + transcript.outTokens;
+  const breakdownScale = estBase > 0 && totalTokens > 0 ? totalTokens / estBase : 1;
+  const inputTokens = Math.max(0, Math.round(transcript.inputTokens * breakdownScale));
+  const outputTokens = Math.max(0, Math.round(totalTokens) - inputTokens);
+  const cachedTokens = Math.max(0, Math.min(inputTokens, Math.round(inputTokens * cacheHit)));
+
   return {
     sessionId,
     title: db.title || null,
@@ -472,8 +507,16 @@ function buildSessionStats(sessionId, transcript, db) {
     steps,
     tokPerSec: round(tokPerSec, 1),
     totalTokens,
+    inputTokens,
+    outputTokens,
+    cachedTokens,
+    rawOutputTokens: transcript.outTokens,
+    genMs: transcript.genMs,
+    stepSpeedMin: transcript.minStepSpeed == null ? null : round(transcript.minStepSpeed, 1),
+    stepSpeedMax: transcript.maxStepSpeed == null ? null : round(transcript.maxStepSpeed, 1),
     totalTokensEstimated: liveEst > 0,
     cacheHit: round(cacheHit, 4),
+    compactionCount: Number(db.compactionCount) || 0,
     contextPercent: contextPercent == null ? null : round(contextPercent, 4),
     contextTokens: contextPercent == null || !contextWindow ? null : Math.round(contextPercent * contextWindow),
     contextWindow: contextWindow || null,
@@ -488,11 +531,66 @@ function buildSessionStats(sessionId, transcript, db) {
 const sessionStatsCache = new Map();
 const SESSION_STATS_CACHE_MAX = 200;
 
+let langCache = { value: "", at: 0 };
+// 读取 Qoder 界面语言（Local Storage 中的 loop.language），用于 MCP 文本/叠加条与页面保持一致；
+// 读取失败时默认中文，并可通过 QODER_TOKEN_STATUS_LANG=en|zh 显式覆盖。
+export function detectInterfaceLanguage() {
+  const forced = (process.env.QODER_TOKEN_STATUS_LANG || "").toLowerCase();
+  if (forced === "en" || forced === "zh") return forced;
+  const now = Date.now();
+  if (langCache.value && now - langCache.at < 10000) return langCache.value;
+  let lang = "zh";
+  try {
+    const dir = path.join(appDataDir(), "Local Storage", "leveldb");
+    const files = fs
+      .readdirSync(dir)
+      .filter((name) => name.endsWith(".ldb") || name.endsWith(".log"))
+      .map((name) => {
+        const full = path.join(dir, name);
+        let mtime = 0;
+        try {
+          mtime = fs.statSync(full).mtimeMs;
+        } catch {
+          // ignore vanished file
+        }
+        return { full, mtime };
+      })
+      .sort((a, b) => b.mtime - a.mtime);
+    const marker = Buffer.from("loop.language", "ascii");
+    const zhBytes = Buffer.from("zh", "ascii");
+    const enBytes = Buffer.from("en", "ascii");
+    for (const file of files) {
+      let buf;
+      try {
+        buf = fs.readFileSync(file.full);
+      } catch {
+        continue;
+      }
+      const idx = buf.lastIndexOf(marker);
+      if (idx === -1) continue;
+      const after = buf.subarray(idx + marker.length, idx + marker.length + 10);
+      if (after.includes(zhBytes)) {
+        lang = "zh";
+        break;
+      }
+      if (after.includes(enBytes)) {
+        lang = "en";
+        break;
+      }
+    }
+  } catch {
+    // keep default
+  }
+  langCache = { value: lang, at: now };
+  return lang;
+}
+
 export async function getSessionStats(requestedSessionId) {
+  const language = detectInterfaceLanguage();
   const found = findSessionFile(requestedSessionId || null);
   const sessionId = found?.sessionId || requestedSessionId || null;
   if (!sessionId) {
-    return { ...buildSessionStats(null, emptyParse(), emptyAppDb()), cached: false };
+    return { ...buildSessionStats(null, emptyParse(), emptyAppDb()), cached: false, language };
   }
   let fileStat = null;
   if (found?.file) {
@@ -512,9 +610,18 @@ export async function getSessionStats(requestedSessionId) {
         const session = db.prepare("select title, model, updated_at from chat_sessions where session_id = ?").get(sessionId);
         const usage = db.prepare("select snapshot_json from chat_session_context_usage where session_id = ?").get(sessionId);
         const snapshotJson = usage && typeof usage.snapshot_json === "string" ? usage.snapshot_json : "";
+        let compactionKey = "0";
+        try {
+          const compaction = db
+            .prepare("select count(*) as n from chat_session_messages where session_id = ? and is_compaction_boundary = 1")
+            .get(sessionId);
+          compactionKey = String(Number(compaction?.n) || 0);
+        } catch {
+          compactionKey = "0";
+        }
         metaKey = session
-          ? `${session.title || ""}|${session.model || ""}|${session.updated_at || ""}|${snapshotJson}`
-          : `nosession|${snapshotJson}`;
+          ? `${session.title || ""}|${session.model || ""}|${session.updated_at || ""}|${snapshotJson}|${compactionKey}`
+          : `nosession|${snapshotJson}|${compactionKey}`;
       } catch {
         metaKey = "dberr";
       }
@@ -523,7 +630,7 @@ export async function getSessionStats(requestedSessionId) {
     const fingerprint = `${fileKey}|${appearance}|${metaKey}`;
     const cachedEntry = sessionStatsCache.get(sessionId);
     if (cachedEntry && cachedEntry.fingerprint === fingerprint) {
-      return { ...cachedEntry.stats, cached: true };
+      return { ...cachedEntry.stats, cached: true, language };
     }
     const parsed = found?.file ? parseTranscriptFile(found.file) : null;
     const transcript = parsed || emptyParse();
@@ -535,7 +642,7 @@ export async function getSessionStats(requestedSessionId) {
       const oldest = sessionStatsCache.keys().next().value;
       if (oldest !== undefined) sessionStatsCache.delete(oldest);
     }
-    return stats;
+    return { ...stats, language };
   } finally {
     if (db) {
       try {
@@ -567,11 +674,17 @@ function sessionTitleOf(title, sessionId) {
   return clean || `会话 ${String(sessionId || "").slice(0, 8)}`;
 }
 
+function sessionProjectKey(cwd, dirName) {
+  return typeof cwd === "string" && cwd.trim() ? cwd.trim() : dirName || "本地项目";
+}
+
 export async function listProjectSessions(options = {}) {
   const rawLimit = Number(options.limit);
-  const limit = Number.isFinite(rawLimit) ? Math.min(50, Math.max(1, Math.round(rawLimit))) : 20;
+  const limit = Number.isFinite(rawLimit) ? Math.min(200, Math.max(1, Math.round(rawLimit))) : 20;
   const currentSessionId =
     typeof options.currentSessionId === "string" && options.currentSessionId ? options.currentSessionId : null;
+  const targetProjectKey =
+    typeof options.projectKey === "string" && options.projectKey.trim() ? options.projectKey.trim() : null;
   const now = Number.isFinite(options.now) ? options.now : Date.now();
 
   const fileById = new Map();
@@ -589,31 +702,38 @@ export async function listProjectSessions(options = {}) {
         appearance = readAppearance(db) || "dark";
         const dbRows = db
           .prepare(
-            "select session_id, title, cwd, updated_at from chat_sessions where deleted_at is null order by updated_at desc limit ?",
+            "select session_id, title, cwd, updated_at from chat_sessions where deleted_at is null order by updated_at desc limit 500",
           )
-          .all(Math.min(limit + 40, 100));
+          .all();
         for (const row of dbRows) {
           if (!row || typeof row.session_id !== "string" || seen.has(row.session_id)) continue;
-          if (!fileById.has(row.session_id)) continue;
+          const fileItem = fileById.get(row.session_id);
+          if (!fileItem) continue;
+          const cwd = typeof row.cwd === "string" ? row.cwd : null;
+          const projectKey = sessionProjectKey(cwd, fileItem.projectDir);
+          if (targetProjectKey && projectKey !== targetProjectKey) continue;
           seen.add(row.session_id);
           rows.push({
             session_id: row.session_id,
             title: typeof row.title === "string" ? row.title : null,
-            cwd: typeof row.cwd === "string" ? row.cwd : null,
+            cwd,
             updatedAtMs: Number(row.updated_at) || 0,
+            projectKey,
           });
           if (rows.length >= limit) break;
         }
-        if (currentSessionId && !seen.has(currentSessionId) && fileById.has(currentSessionId)) {
+        if (!targetProjectKey && currentSessionId && !seen.has(currentSessionId) && fileById.has(currentSessionId)) {
           const cur = db
             .prepare("select session_id, title, cwd, updated_at from chat_sessions where session_id = ? and deleted_at is null")
             .get(currentSessionId);
           if (cur && typeof cur.session_id === "string") {
+            const cwd = typeof cur.cwd === "string" ? cur.cwd : null;
             rows.unshift({
               session_id: cur.session_id,
               title: typeof cur.title === "string" ? cur.title : null,
-              cwd: typeof cur.cwd === "string" ? cur.cwd : null,
+              cwd,
               updatedAtMs: Number(cur.updated_at) || 0,
+              projectKey: sessionProjectKey(cwd, fileById.get(cur.session_id).projectDir),
             });
             seen.add(cur.session_id);
           }
@@ -626,9 +746,11 @@ export async function listProjectSessions(options = {}) {
       // 应用数据库不可用或没有匹配记录时，按本地转录文件修改时间列出项目会话。
       const fallback = [];
       for (const item of fileById.values()) {
+        const projectKey = sessionProjectKey(null, item.projectDir);
+        if (targetProjectKey && projectKey !== targetProjectKey) continue;
         try {
           const st = fs.statSync(item.file);
-          fallback.push({ session_id: item.sessionId, title: null, cwd: null, updatedAtMs: st.mtimeMs });
+          fallback.push({ session_id: item.sessionId, title: null, cwd: null, updatedAtMs: st.mtimeMs, projectKey });
         } catch {
           // file vanished
         }
@@ -648,6 +770,7 @@ export async function listProjectSessions(options = {}) {
         continue;
       }
       const updatedMs = row.updatedAtMs > 0 ? row.updatedAtMs : fileStat.mtimeMs;
+      const projectKey = row.projectKey || sessionProjectKey(row.cwd, fileItem.projectDir);
       const fingerprint = `${updatedMs}|${row.title || ""}|${row.cwd || ""}|${fileStat.size}|${fileStat.mtimeMs}`;
       const cachedEntry = snapshotCache.get(row.session_id);
       let summary;
@@ -664,11 +787,20 @@ export async function listProjectSessions(options = {}) {
           title: sessionTitleOf(stats.title || row.title, row.session_id),
           project: projectNameFrom(row.cwd, fileItem.projectDir),
           projectPath: row.cwd || null,
+          projectKey,
           updatedAt: new Date(updatedMs).toISOString(),
           turns: stats.turns,
           steps: stats.steps,
           tokPerSec: stats.tokPerSec,
           totalTokens: stats.totalTokens,
+          inputTokens: stats.inputTokens,
+          outputTokens: stats.outputTokens,
+          cachedTokens: stats.cachedTokens,
+          rawOutputTokens: stats.rawOutputTokens,
+          genMs: stats.genMs,
+          stepSpeedMin: stats.stepSpeedMin,
+          stepSpeedMax: stats.stepSpeedMax,
+          compactionCount: stats.compactionCount,
           totalTokensEstimated: stats.totalTokensEstimated,
           cacheHit: stats.cacheHit,
           contextPercent: stats.contextPercent,
@@ -703,4 +835,60 @@ export async function listProjectSessions(options = {}) {
       }
     }
   }
+}
+
+export async function getProjectStats(projectKey) {
+  const key = typeof projectKey === "string" ? projectKey.trim() : "";
+  if (!key) return null;
+  const data = await listProjectSessions({ limit: 200, projectKey: key });
+  const sessions = data.sessions;
+  let turns = 0;
+  let steps = 0;
+  let totalTokens = 0;
+  let inputTokens = 0;
+  let outputTokens = 0;
+  let cachedTokens = 0;
+  let rawOutputTokens = 0;
+  let genMs = 0;
+  let compactionCount = 0;
+  let maxSpeed = null;
+  let minSpeed = null;
+  for (const session of sessions) {
+    turns += Number(session.turns) || 0;
+    steps += Number(session.steps) || 0;
+    totalTokens += Number(session.totalTokens) || 0;
+    inputTokens += Number(session.inputTokens) || 0;
+    outputTokens += Number(session.outputTokens) || 0;
+    cachedTokens += Number(session.cachedTokens) || 0;
+    rawOutputTokens += Number(session.rawOutputTokens) || 0;
+    genMs += Number(session.genMs) || 0;
+    compactionCount += Number(session.compactionCount) || 0;
+    if (typeof session.stepSpeedMax === "number" && Number.isFinite(session.stepSpeedMax)) {
+      if (maxSpeed === null || session.stepSpeedMax > maxSpeed) maxSpeed = session.stepSpeedMax;
+    }
+    if (typeof session.stepSpeedMin === "number" && Number.isFinite(session.stepSpeedMin) && session.stepSpeedMin > 0) {
+      if (minSpeed === null || session.stepSpeedMin < minSpeed) minSpeed = session.stepSpeedMin;
+    }
+  }
+  const cacheHit = inputTokens > 0 ? round(clamp(cachedTokens / inputTokens, 0, 1), 4) : 0;
+  const tokPerSecAvg = genMs > 0 && rawOutputTokens > 0 ? round(rawOutputTokens / (genMs / 1000), 1) : 0;
+  return {
+    projectKey: key,
+    project: sessions[0]?.project || null,
+    projectPath: sessions[0]?.projectPath || null,
+    generatedAt: new Date().toISOString(),
+    sessionCount: sessions.length,
+    turns,
+    steps,
+    totalTokens,
+    inputTokens,
+    outputTokens,
+    cachedTokens,
+    cacheHit,
+    compactionCount,
+    tokPerSecAvg,
+    tokPerSecMax: maxSpeed === null ? null : round(maxSpeed, 1),
+    tokPerSecMin: minSpeed === null ? null : round(minSpeed, 1),
+    totalTokensEstimated: sessions.some((session) => session.totalTokensEstimated),
+  };
 }

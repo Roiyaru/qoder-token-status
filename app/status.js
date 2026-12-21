@@ -11,6 +11,8 @@ const ICON_DB =
   '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5"/><path d="M3 12a9 3 0 0 0 18 0"/></svg>';
 const ICON_FOLDER =
   '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>';
+const ICON_CHEVRON =
+  '<svg class="chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>';
 
 const root = document.querySelector("#root");
 const els = {
@@ -25,10 +27,18 @@ const els = {
   totalSeg: document.querySelector("#total-seg"),
   ctxSeg: document.querySelector("#ctx-seg"),
   meta: document.querySelector("#meta"),
+  bar: document.querySelector("#bar"),
+  panel: document.querySelector("#panel"),
+  panelTitle: document.querySelector("#panel-title"),
+  panelSub: document.querySelector("#panel-sub"),
+  panelDisclaimer: document.querySelector("#panel-disclaimer"),
+  panelLoading: document.querySelector("#panel-loading"),
   panelUpdated: document.querySelector("#panel-updated"),
-  currentCard: document.querySelector("#current-card"),
   sessions: document.querySelector("#sessions"),
   panelEmpty: document.querySelector("#panel-empty"),
+  lblTurns: document.querySelector("#lbl-turns"),
+  lblSteps: document.querySelector("#lbl-steps"),
+  lblCache: document.querySelector("#lbl-cache"),
   error: document.querySelector("#error"),
 };
 
@@ -37,12 +47,20 @@ const pending = new Map();
 let ready = false;
 let closed = false;
 let context = {};
+let lang = "zh";
 let sessionId = null;
 let pollTimer = null;
 let pollBusy = false;
 let lastHeight = 0;
+let lastListPayload = null;
+let lastSingleStats = null;
+const openProjects = new Set();
+const openSessions = new Set();
+const projectDetails = new Map();
+const projectLoading = new Set();
 
 const send = (message) => window.parent.postMessage({ jsonrpc: "2.0", ...message }, "*");
+const T = (zh, en) => (lang === "zh" ? zh : en);
 
 function clamp01(value) {
   return Math.min(1, Math.max(0, value));
@@ -67,22 +85,47 @@ function fmtTokens(n) {
   return String(Math.round(n));
 }
 
-function formatClock(iso) {
+function pad2(value) {
+  return String(value).padStart(2, "0");
+}
+
+// 使用系统本地时区输出“年-月-日 时:分:秒”。
+function formatDateTime(iso) {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "";
-  return d.toLocaleTimeString("zh-CN", { hour12: false });
+  return (
+    `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ` +
+    `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`
+  );
 }
 
 function sessionTimeText(session) {
-  const d = new Date(session?.updatedAt);
-  if (Number.isNaN(d.getTime())) return "";
-  const now = new Date();
-  const sameDay = d.toDateString() === now.toDateString();
-  const hm = d.toLocaleTimeString("zh-CN", { hour12: false, hour: "2-digit", minute: "2-digit" });
-  const hms = d.toLocaleTimeString("zh-CN", { hour12: false });
-  const prefix = session.active ? "最近活动" : "上次活跃";
-  if (sameDay) return `${prefix} ${session.active ? hms : hm}`;
-  return `${prefix} ${d.getMonth() + 1}-${d.getDate()} ${hm}`;
+  const text = formatDateTime(session?.updatedAt);
+  return text ? `${T("最近活跃", "Last active")} ${text}` : "";
+}
+
+function updateStaticTexts() {
+  document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
+  document.title = T("Token 状态栏", "Token Status Bar");
+  els.panelTitle.textContent = T("Token 状态栏", "Token Status Bar");
+  els.panelSub.textContent = T(
+    "本地项目会话 · 每分钟自动刷新 · 静止会话复用上次活跃数据",
+    "Local project sessions · Refreshes every minute · Idle sessions reuse last active data",
+  );
+  els.panelDisclaimer.textContent = T(
+    "所有数据来源本地简易统计，仅供参考，如有错误，具体调用数据以服务提供方后台数据为准。",
+    "All data comes from simple local estimation and is for reference only. If there are discrepancies, refer to the service provider's backend data.",
+  );
+  els.panelLoading.textContent = T("正在读取本地项目会话…", "Loading local project sessions…");
+  els.panelEmpty.textContent = T("暂无本地项目会话数据", "No local project session data");
+  els.lblTurns.textContent = T("轮", "turns");
+  els.lblSteps.textContent = T("步", "steps");
+  els.lblCache.textContent = T("缓存命中", "cache hit");
+  els.speedSeg.title = T("轮数与步数 · 输出速度", "Turns & steps · output speed");
+  els.totalSeg.title = T("累计 token 与缓存命中率", "Total tokens & cache hit rate");
+  els.ctxSeg.title = T("上下文占用", "Context usage");
+  els.bar.setAttribute?.("aria-label", T("当前会话 Token 状态", "Current session token status"));
+  els.panel.setAttribute?.("aria-label", T("本地项目会话 Token 状态", "Local project session token status"));
 }
 
 function normalizeStats(stats) {
@@ -114,10 +157,18 @@ function ringSvg(ctxPct) {
 function barHTML(stats) {
   const n = normalizeStats(stats);
   const ring = ringSvg(n.ctxPct);
+  const first = T(
+    `${n.turns} 轮 ${n.steps} 步 · ${n.speedTxt} tok/s`,
+    `${n.turns} turns ${n.steps} steps · ${n.speedTxt} tok/s`,
+  );
+  const second = T(
+    `${fmtTokens(n.totalTokens)} tok · 缓存命中 ${n.cacheTxt}`,
+    `${fmtTokens(n.totalTokens)} tok · cache hit ${n.cacheTxt}`,
+  );
   return (
-    `<div class="bar" role="group" aria-label="Token 状态">` +
-    `<span class="seg" data-level="ok">${ICON_GAUGE}<span>${n.turns} 轮 ${n.steps} 步 · ${n.speedTxt} tok/s</span></span>` +
-    `<span class="seg">${ICON_DB}<span>${fmtTokens(n.totalTokens)} tok · 缓存命中 ${n.cacheTxt}</span></span>` +
+    `<div class="bar" role="group" aria-label="${escapeHtml(T("Token 状态", "Token status"))}">` +
+    `<span class="seg" data-level="ok">${ICON_GAUGE}<span>${escapeHtml(first)}</span></span>` +
+    `<span class="seg">${ICON_DB}<span>${escapeHtml(second)}</span></span>` +
     `<span class="seg" data-level="${ring.level}">${ring.html}<span>${n.ctxTxt}</span></span>` +
     `</div>`
   );
@@ -128,12 +179,12 @@ function firstText(result) {
 }
 
 function request(method, params) {
-  if (closed || pending.size >= 8) return Promise.reject(new Error("页面不可用，请重新打开插件。"));
+  if (closed || pending.size >= 8) return Promise.reject(new Error(T("页面不可用，请重新打开插件。", "Page unavailable. Please reopen the plugin.")));
   const id = `token-status-${++sequence}`;
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       pending.delete(id);
-      reject(new Error("宿主未响应，稍后自动重试。"));
+      reject(new Error(T("宿主未响应，稍后自动重试。", "Host is not responding; retrying automatically.")));
     }, 15000);
     pending.set(id, { resolve, reject, timer });
     try {
@@ -141,7 +192,7 @@ function request(method, params) {
     } catch {
       clearTimeout(timer);
       pending.delete(id);
-      reject(new Error("无法连接宿主，请重新打开插件。"));
+      reject(new Error(T("无法连接宿主，请重新打开插件。", "Cannot reach the host. Please reopen the plugin.")));
     }
   });
 }
@@ -168,6 +219,7 @@ function clearError() {
 
 function renderSingle(stats) {
   if (typeof stats.sessionId === "string" && stats.sessionId) sessionId = stats.sessionId;
+  lastSingleStats = stats;
   const n = normalizeStats(stats);
 
   els.turns.textContent = String(n.turns);
@@ -182,41 +234,150 @@ function renderSingle(stats) {
   els.ring.style.strokeDashoffset = String(RING_CIRCUMFERENCE * (1 - pct));
   els.ctxSeg.dataset.level = pct >= 0.95 ? "danger" : pct >= 0.8 ? "warn" : "ok";
 
-  els.speedSeg.title = `本会话 ${n.turns} 轮 · ${n.steps} 步；输出速度约 ${n.speedTxt} tok/s（本地估算）`;
-  els.totalSeg.title = `累计 ${fmtTokens(n.totalTokens)} tokens${stats.totalTokensEstimated ? "（进行中轮次为本地估算）" : ""}；缓存命中率 ${n.cacheTxt}`;
-  const ctxDetail = stats.contextWindow ? `（约 ${fmtTokens(stats.contextTokens || 0)} / ${fmtTokens(stats.contextWindow)}）` : "";
-  els.ctxSeg.title = `上下文占用 ${n.ctxTxt}${ctxDetail}`;
+  els.speedSeg.title = T(
+    `本会话 ${n.turns} 轮 · ${n.steps} 步；输出速度约 ${n.speedTxt} tok/s（本地估算）`,
+    `This session: ${n.turns} turns · ${n.steps} steps; output speed ≈ ${n.speedTxt} tok/s (local estimate)`,
+  );
+  els.totalSeg.title = T(
+    `累计 ${fmtTokens(n.totalTokens)} tokens${stats.totalTokensEstimated ? "（进行中轮次为本地估算）" : ""}；缓存命中率 ${n.cacheTxt}`,
+    `Total ${fmtTokens(n.totalTokens)} tokens${stats.totalTokensEstimated ? " (current turn estimated locally)" : ""}; cache hit rate ${n.cacheTxt}`,
+  );
+  const ctxDetail = stats.contextWindow
+    ? T(
+        `（约 ${fmtTokens(stats.contextTokens || 0)} / ${fmtTokens(stats.contextWindow)}）`,
+        ` (approx. ${fmtTokens(stats.contextTokens || 0)} / ${fmtTokens(stats.contextWindow)})`,
+      )
+    : "";
+  els.ctxSeg.title = T(`上下文占用 ${n.ctxTxt}${ctxDetail}`, `Context usage ${n.ctxTxt}${ctxDetail}`);
 
-  const label = stats.title || (sessionId ? `会话 ${String(sessionId).slice(0, 8)}` : "当前会话");
-  const clock = formatClock(stats.updatedAt);
-  els.meta.textContent = clock ? `${label} · 更新于 ${clock}` : label;
+  const label =
+    stats.title ||
+    (sessionId
+      ? T(`会话 ${String(sessionId).slice(0, 8)}`, `Session ${String(sessionId).slice(0, 8)}`)
+      : T("当前会话", "Current session"));
+  const clock = formatDateTime(stats.updatedAt);
+  els.meta.textContent = clock ? `${label} · ${T("更新于", "Updated")} ${clock}` : label;
   size();
 }
 
-function renderSessions(payload) {
-  if (typeof payload.currentSessionId === "string" && payload.currentSessionId) sessionId = payload.currentSessionId;
-  const sessions = (Array.isArray(payload.sessions) ? payload.sessions : []).filter((item) => item && typeof item === "object");
-  const generated = formatClock(payload.generatedAt);
-  els.panelUpdated.textContent = generated ? `更新于 ${generated}` : "";
+function projectKeyOf(item) {
+  return item.projectKey || item.projectPath || item.project || T("本地项目", "Local project");
+}
 
-  const current = sessions.find((item) => item.current) || sessions.find((item) => item.sessionId === payload.currentSessionId) || null;
-  if (current) {
-    const title = current.title || `会话 ${String(current.sessionId || "").slice(0, 8)}`;
-    const subParts = [];
-    if (current.project) subParts.push(current.project);
-    const time = sessionTimeText(current);
-    if (time) subParts.push(time);
-    els.currentCard.hidden = false;
-    els.currentCard.innerHTML =
-      `<div class="hero-top">` +
-      `<span class="hero-title">${escapeHtml(title)}</span>` +
-      `<span class="hero-sub">${escapeHtml(subParts.join(" · "))}</span>` +
-      `</div>` +
-      barHTML(current);
-  } else {
-    els.currentCard.hidden = true;
-    els.currentCard.innerHTML = "";
+function statCardsHTML(detail) {
+  const rate = Math.round(clamp01(Number(detail.cacheHit) || 0) * 100);
+  const cachedTxt = fmtTokens(detail.cachedTokens);
+  const speedTxt = (value) => (Number(value) > 0 ? String(Math.round(Number(value))) : "—");
+  const card = (kind, label, value, unit, sub) =>
+    `<div class="stat-card k-${kind}"><div class="stat-label">${escapeHtml(label)}</div>` +
+    `<div class="stat-value">${escapeHtml(value)}${unit ? `<span class="unit">${escapeHtml(unit)}</span>` : ""}</div>` +
+    `<div class="stat-sub">${escapeHtml(sub)}</div></div>`;
+  const turns = String(Math.max(0, Math.round(Number(detail.turns) || 0)));
+  const steps = String(Math.max(0, Math.round(Number(detail.steps) || 0)));
+  const compactions = String(Math.max(0, Math.round(Number(detail.compactionCount) || 0)));
+  const cards = [
+    card(
+      "total",
+      T("Token 合计 · 全部", "Total Tokens · All"),
+      fmtTokens(detail.totalTokens),
+      "",
+      T(`总缓存 ${cachedTxt} · 命中 ${rate}%`, `Total cache ${cachedTxt} · Hit ${rate}%`),
+    ),
+    card(
+      "output",
+      T("输出 Token", "Output Tokens"),
+      fmtTokens(detail.outputTokens),
+      "",
+      T("模型生成的输出 token", "Tokens generated by the model"),
+    ),
+    card(
+      "input",
+      T("输入 Token", "Input Tokens"),
+      fmtTokens(detail.inputTokens),
+      "",
+      T(`输入缓存 ${cachedTxt} · 命中 ${rate}%`, `Input cache ${cachedTxt} · Hit ${rate}%`),
+    ),
+    card("requests", T("请求总次数", "Total Prompts"), turns, T("次", ""), T("用户提问轮次", "User prompt turns")),
+    card("requests", T("请求总步数", "Total Steps"), steps, T("步", ""), T("模型调用步数", "Model call steps")),
+    card(
+      "compact",
+      T("上下文压缩次数", "Context Compactions"),
+      compactions,
+      T("次", ""),
+      T("会话上下文被压缩/摘要的次数", "Times session context was compacted"),
+    ),
+    card(
+      "speed",
+      T("平均 tok/s", "Avg tok/s"),
+      speedTxt(detail.tokPerSecAvg),
+      "tok/s",
+      T("输出 token ÷ 生成耗时", "Output tokens ÷ generation time"),
+    ),
+    card(
+      "speed",
+      T("最大 tok/s", "Max tok/s"),
+      speedTxt(detail.tokPerSecMax),
+      "tok/s",
+      T("单步最高速度", "Highest per-step speed"),
+    ),
+    card(
+      "speed",
+      T("最小 tok/s", "Min tok/s"),
+      speedTxt(detail.tokPerSecMin),
+      "tok/s",
+      T("单步最低速度（>0）", "Lowest per-step speed (>0)"),
+    ),
+  ];
+  return `<div class="detail-grid">${cards.join("")}</div>`;
+}
+
+function projectDetailHTML(projectKey) {
+  const detail = projectDetails.get(projectKey);
+  if (!detail) {
+    return `<div class="detail-note">${escapeHtml(
+      projectLoading.has(projectKey) ? T("正在汇总项目数据…", "Summarizing project data…") : T("点击项目查看汇总", "Click the project to view its summary"),
+    )}</div>`;
   }
+  if (!detail.sessionCount) {
+    return `<div class="detail-note">${escapeHtml(T("该项目暂无可汇总的本地会话数据。", "No local sessions to summarize for this project."))}</div>`;
+  }
+  const clock = formatDateTime(detail.generatedAt);
+  const count = Math.max(0, Math.round(Number(detail.sessionCount) || 0));
+  const foot = T(
+    `本项目共 ${count} 个本地会话`,
+    `This project: ${count} local ${count === 1 ? "session" : "sessions"}`,
+  );
+  return (
+    statCardsHTML(detail) +
+    `<div class="detail-foot">${escapeHtml(foot)}${clock ? ` · ${escapeHtml(T("汇总于", "Summarized at"))} ${escapeHtml(clock)}` : ""}</div>`
+  );
+}
+
+function sessionDetailHTML(item) {
+  const detail = {
+    totalTokens: item.totalTokens,
+    outputTokens: item.outputTokens,
+    inputTokens: item.inputTokens,
+    cachedTokens: item.cachedTokens,
+    cacheHit: item.cacheHit,
+    turns: item.turns,
+    steps: item.steps,
+    compactionCount: item.compactionCount,
+    tokPerSecAvg: item.tokPerSec,
+    tokPerSecMax: item.stepSpeedMax,
+    tokPerSecMin: item.stepSpeedMin,
+  };
+  const time = sessionTimeText(item);
+  return (
+    statCardsHTML(detail) +
+    `<div class="detail-foot">${escapeHtml(T("本次会话汇总", "This session summary"))}${time ? ` · ${escapeHtml(time)}` : ""}</div>`
+  );
+}
+
+function renderList() {
+  const payload = lastListPayload;
+  if (!payload) return;
+  const sessions = payload.sessions;
 
   if (!sessions.length) {
     els.sessions.innerHTML = "";
@@ -227,10 +388,11 @@ function renderSessions(payload) {
 
   const groups = new Map();
   for (const item of sessions) {
-    const key = item.projectPath || item.project || "本地项目";
+    const key = projectKeyOf(item);
     if (!groups.has(key)) {
       groups.set(key, {
-        name: item.project || "本地项目",
+        key,
+        name: item.project || T("本地项目", "Local project"),
         path: item.projectPath || "",
         items: [],
       });
@@ -240,22 +402,34 @@ function renderSessions(payload) {
 
   let html = "";
   for (const group of groups.values()) {
-    html += `<section class="group">`;
-    html += `<div class="group-head">${ICON_FOLDER}<span class="group-name">${escapeHtml(group.name)}</span>`;
+    const isOpen = openProjects.has(group.key);
+    html += `<section class="group${isOpen ? " open" : ""}">`;
+    html +=
+      `<div class="group-head" role="button" tabindex="0" data-project-key="${escapeHtml(group.key)}" ` +
+      `aria-expanded="${isOpen ? "true" : "false"}" title="${escapeHtml(T("点击展开/收起项目汇总", "Click to expand/collapse project summary"))}">` +
+      `${ICON_CHEVRON}${ICON_FOLDER}<span class="group-name">${escapeHtml(group.name)}</span>`;
     if (group.path) html += `<span class="group-path">${escapeHtml(group.path)}</span>`;
-    html += `<span class="group-count">${group.items.length} 个会话</span></div>`;
+    const countLabel = T(`${group.items.length} 个会话`, `${group.items.length} ${group.items.length === 1 ? "session" : "sessions"}`);
+    html += `<span class="group-count">${escapeHtml(countLabel)}</span></div>`;
+    if (isOpen) html += `<div class="project-detail">${projectDetailHTML(group.key)}</div>`;
     for (const item of group.items) {
-      const title = item.title || `会话 ${String(item.sessionId || "").slice(0, 8)}`;
+      const title = item.title || T(`会话 ${String(item.sessionId || "").slice(0, 8)}`, `Session ${String(item.sessionId || "").slice(0, 8)}`);
       const badge = item.current
-        ? `<span class="badge current">当前</span>`
+        ? `<span class="badge current">${escapeHtml(T("当前", "Current"))}</span>`
         : item.active
-          ? `<span class="badge active">活跃</span>`
-          : `<span class="badge idle">上次活跃</span>`;
+          ? `<span class="badge active">${escapeHtml(T("活跃中", "Active"))}</span>`
+          : `<span class="badge idle">${escapeHtml(T("未活跃", "Idle"))}</span>`;
       const time = sessionTimeText(item);
-      html += `<article class="session${item.current ? " current" : ""}">`;
+      const sessionKey = String(item.sessionId || "");
+      const sessionOpen = sessionKey && openSessions.has(sessionKey);
+      html +=
+        `<article class="session${item.current ? " current" : ""}${sessionOpen ? " open" : ""}" ` +
+        `role="button" tabindex="0" data-session-key="${escapeHtml(sessionKey)}" ` +
+        `aria-expanded="${sessionOpen ? "true" : "false"}" title="${escapeHtml(T("点击查看该会话汇总", "Click to view this session summary"))}">`;
       html += `<div class="session-top"><span class="session-title">${escapeHtml(title)}</span>${badge}`;
       if (time) html += `<span class="session-time">${escapeHtml(time)}</span>`;
       html += `</div>${barHTML(item)}</article>`;
+      if (sessionOpen) html += `<div class="project-detail session-detail">${sessionDetailHTML(item)}</div>`;
     }
     html += `</section>`;
   }
@@ -263,16 +437,98 @@ function renderSessions(payload) {
   size();
 }
 
+function renderSessions(payload) {
+  if (typeof payload.currentSessionId === "string" && payload.currentSessionId) sessionId = payload.currentSessionId;
+  const sessions = (Array.isArray(payload.sessions) ? payload.sessions : []).filter((item) => item && typeof item === "object");
+  const generated = formatDateTime(payload.generatedAt);
+  els.panelUpdated.textContent = generated ? `${T("更新于", "Updated")} ${generated}` : "";
+  lastListPayload = {
+    sessions,
+    currentSessionId: typeof payload.currentSessionId === "string" ? payload.currentSessionId : null,
+  };
+  renderList();
+  for (const key of openProjects) void loadProjectDetail(key, true);
+}
+
+async function loadProjectDetail(projectKey, silent) {
+  if (closed || !projectKey || projectLoading.has(projectKey)) return;
+  projectLoading.add(projectKey);
+  if (!silent || !projectDetails.has(projectKey)) renderList();
+  try {
+    const result = await request("tools/call", { name: "token_status_project", arguments: { projectKey } });
+    if (closed) return;
+    if (result?.isError) throw new Error(firstText(result) || T("项目汇总读取失败。", "Failed to load project summary."));
+    const data = result?.structuredContent;
+    if (!data || typeof data !== "object") throw new Error(T("项目汇总数据无效。", "Invalid project summary data."));
+    projectDetails.set(projectKey, data);
+    clearError();
+  } catch (error) {
+    if (!closed && !silent) showError(`${T("项目汇总读取失败：", "Failed to load project summary: ")}${error?.message || error}`);
+  } finally {
+    projectLoading.delete(projectKey);
+    if (!closed) renderList();
+  }
+}
+
+function toggleProject(projectKey) {
+  if (!projectKey) return;
+  if (openProjects.has(projectKey)) {
+    openProjects.delete(projectKey);
+    renderList();
+    return;
+  }
+  openProjects.add(projectKey);
+  if (projectDetails.has(projectKey)) {
+    renderList();
+    void loadProjectDetail(projectKey, true);
+  } else {
+    void loadProjectDetail(projectKey, false);
+  }
+}
+
+function toggleSession(sessionKey) {
+  if (!sessionKey) return;
+  if (openSessions.has(sessionKey)) openSessions.delete(sessionKey);
+  else openSessions.add(sessionKey);
+  renderList();
+}
+
+function nearestAttr(target, attr, datasetKey) {
+  try {
+    const trigger = target && typeof target.closest === "function" ? target.closest(`[${attr}]`) : null;
+    return trigger && trigger.dataset ? trigger.dataset[datasetKey] || null : null;
+  } catch {
+    return null;
+  }
+}
+function nearestProjectKey(target) {
+  return nearestAttr(target, "data-project-key", "projectKey");
+}
+function nearestSessionKey(target) {
+  return nearestAttr(target, "data-session-key", "sessionKey");
+}
+
 function render(result) {
-  if (result?.isError) throw new Error(firstText(result) || "服务器返回错误。");
+  if (result?.isError) throw new Error(firstText(result) || T("服务器返回错误。", "Server returned an error."));
   const data = result?.structuredContent;
-  if (!data || typeof data !== "object") throw new Error("状态数据无效。");
+  if (!data || typeof data !== "object") throw new Error(T("状态数据无效。", "Invalid status data."));
   if (Array.isArray(data.sessions)) renderSessions(data);
   else renderSingle(data);
 }
 
 function applyHostContext(value) {
   context = { ...context, ...(value || {}) };
+  let langChanged = false;
+  if (typeof context.locale === "string" && context.locale.trim()) {
+    const nextLang = /^zh/i.test(context.locale) ? "zh" : "en";
+    langChanged = nextLang !== lang;
+    lang = nextLang;
+  }
+  updateStaticTexts();
+  if (langChanged) {
+    if (lastListPayload) renderList();
+    if (lastSingleStats) renderSingle(lastSingleStats);
+  }
   if (["light", "dark"].includes(context.theme)) document.documentElement.dataset.theme = context.theme;
   root.dataset.mode = context.displayMode === "fullscreen" ? "fullscreen" : "inline";
   lastHeight = 0;
@@ -288,7 +544,7 @@ function receive(event) {
     if (!("error" in message) && !("result" in message)) return;
     pending.delete(message.id);
     clearTimeout(task.timer);
-    if (message.error) task.reject(new Error("宿主未完成请求，稍后自动重试。"));
+    if (message.error) task.reject(new Error(T("宿主未完成请求，稍后自动重试。", "The host did not complete the request; retrying automatically.")));
     else task.resolve(message.result);
     return;
   }
@@ -297,12 +553,12 @@ function receive(event) {
       render(message.params);
       clearError();
     } catch (error) {
-      showError(`状态读取失败：${error?.message || error}`);
+      showError(`${T("状态读取失败：", "Failed to read status: ")}${error?.message || error}`);
     }
   } else if (message.method === "ui/notifications/host-context-changed") {
     applyHostContext(message.params ?? {});
   } else if (message.method === "ui/notifications/tool-cancelled") {
-    showError("读取已取消，稍后自动重试。");
+    showError(T("读取已取消，稍后自动重试。", "Request cancelled; retrying automatically."));
   } else if (message.id !== undefined) {
     if (message.method === "ping") send({ id: message.id, result: {} });
     else if (message.method === "ui/resource-teardown") {
@@ -326,7 +582,7 @@ async function poll() {
     render(result);
     clearError();
   } catch (error) {
-    if (!closed) showError(`读取失败，稍后自动重试：${error?.message || error}`);
+    if (!closed) showError(`${T("读取失败，稍后自动重试：", "Load failed; retrying automatically: ")}${error?.message || error}`);
   } finally {
     pollBusy = false;
   }
@@ -341,7 +597,7 @@ function dispose() {
   }
   for (const task of pending.values()) {
     clearTimeout(task.timer);
-    task.reject(new Error("页面已关闭。"));
+    task.reject(new Error(T("页面已关闭。", "Page closed.")));
   }
   pending.clear();
   window.removeEventListener("message", receive);
@@ -350,6 +606,29 @@ function dispose() {
 
 window.addEventListener("message", receive);
 window.addEventListener("pagehide", dispose);
+els.sessions.addEventListener("click", (event) => {
+  const projectKey = nearestProjectKey(event?.target);
+  if (projectKey) {
+    toggleProject(projectKey);
+    return;
+  }
+  const sessionKey = nearestSessionKey(event?.target);
+  if (sessionKey) toggleSession(sessionKey);
+});
+els.sessions.addEventListener("keydown", (event) => {
+  if (event?.key !== "Enter" && event?.key !== " ") return;
+  const projectKey = nearestProjectKey(event?.target);
+  if (projectKey) {
+    event.preventDefault?.();
+    toggleProject(projectKey);
+    return;
+  }
+  const sessionKey = nearestSessionKey(event?.target);
+  if (sessionKey) {
+    event.preventDefault?.();
+    toggleSession(sessionKey);
+  }
+});
 if (typeof document.addEventListener === "function") {
   document.addEventListener("visibilitychange", () => {
     if (!pageHidden()) void poll();
@@ -357,21 +636,23 @@ if (typeof document.addEventListener === "function") {
 }
 
 if (window.parent === window) {
-  showError("请在 Qoder 中打开此插件；直接打开 HTML 无法连接宿主。");
+  showError(T("请在 Qoder 中打开此插件；直接打开 HTML 无法连接宿主。", "Open this plugin inside Qoder; the page cannot connect to the host when opened directly."));
 } else {
   request("ui/initialize", {
     protocolVersion: "2026-01-26",
-    appInfo: { name: "qoder-token-status", version: "0.5.4" },
+    appInfo: { name: "qoder-token-status", version: "0.5.5" },
     appCapabilities: { availableDisplayModes: ["inline", "fullscreen"] },
   })
     .then((result) => {
       if (closed) return;
-      if (result?.protocolVersion !== "2026-01-26") throw new Error("宿主协议版本不匹配，请更新客户端。");
+      if (result?.protocolVersion !== "2026-01-26") {
+        throw new Error(T("宿主协议版本不匹配，请更新客户端。", "Host protocol version mismatch; please update the client."));
+      }
       ready = Boolean(result.hostCapabilities?.serverTools);
       applyHostContext(result.hostContext ?? {});
       send({ method: "ui/notifications/initialized", params: {} });
       if (!ready) {
-        showError("当前宿主不支持页面工具调用，无法自动刷新。");
+        showError(T("当前宿主不支持页面工具调用，无法自动刷新。", "This host does not support page tool calls; auto-refresh is unavailable."));
         return;
       }
       void poll();
@@ -380,6 +661,6 @@ if (window.parent === window) {
       }, REFRESH_MS);
     })
     .catch((error) => {
-      if (!closed) showError(`连接失败：${error?.message || error}`);
+      if (!closed) showError(`${T("连接失败：", "Connection failed: ")}${error?.message || error}`);
     });
 }

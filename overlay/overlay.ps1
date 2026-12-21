@@ -23,11 +23,18 @@ function Write-Dbg([string]$msg) {
   } catch { }
 }
 
-# 插件更新/重载时旧的叠加窗可能还在退出过程中，短暂重试获取单实例互斥量。
+$script:Lang = "zh"
+function T([string]$zh, [string]$en) {
+  if ($script:Lang -eq "en") { return $en }
+  return $zh
+}
+
+# 插件更新/重载时旧的叠加窗可能还在退出过程中（最长约 15 秒检测到服务断开后退出），
+# 新实例最长等待约 30 秒接手单实例互斥量，避免服务重启后叠加条丢失。
 $mutex = New-Object System.Threading.Mutex($false, "Local\QoderTokenStatusOverlay_v1")
 $acquired = $false
-for ($i = 0; $i -lt 40 -and -not $acquired; $i++) {
-  try { $acquired = $mutex.WaitOne(200) } catch [System.Threading.AbandonedMutexException] { $acquired = $true }
+for ($i = 0; $i -lt 120 -and -not $acquired; $i++) {
+  try { $acquired = $mutex.WaitOne(250) } catch [System.Threading.AbandonedMutexException] { $acquired = $true }
 }
 if (-not $acquired) { Write-Dbg "another overlay instance is active; exit"; exit 0 }
 Write-Dbg ("overlay start port=$Port pid=$PID ps=" + $PSVersionTable.PSVersion.ToString())
@@ -296,7 +303,7 @@ $seg1.Margin = [System.Windows.Thickness]::new(0, 0, 22, 0)
 $icon1 = New-Icon $gaugeData 14
 $icon1.Margin = [System.Windows.Thickness]::new(0, 0, 5, 0)
 [void]$seg1.Children.Add($icon1)
-$script:Text1 = New-StatText "— 轮 — 步 · — tok/s"
+$script:Text1 = New-StatText (T "— 轮 — 步 · — tok/s" "— turns — steps · — tok/s")
 [void]$seg1.Children.Add($script:Text1)
 [void]$root.Children.Add($seg1)
 
@@ -306,7 +313,7 @@ $seg2.Margin = [System.Windows.Thickness]::new(0, 0, 22, 0)
 $icon2 = New-Icon $databaseData 14
 $icon2.Margin = [System.Windows.Thickness]::new(0, 0, 5, 0)
 [void]$seg2.Children.Add($icon2)
-$script:Text2 = New-StatText "— tok · 缓存命中 —"
+$script:Text2 = New-StatText (T "— tok · 缓存命中 —" "— tok · cache hit —")
 [void]$seg2.Children.Add($script:Text2)
 [void]$root.Children.Add($seg2)
 
@@ -477,6 +484,7 @@ function Clamp01([double]$v) {
 }
 
 function Apply-Stats($stats) {
+  if ($stats.language -eq "en") { $script:Lang = "en" } elseif ($stats.language -eq "zh") { $script:Lang = "zh" }
   $inv = [System.Globalization.CultureInfo]::InvariantCulture
   $turns = [Math]::Max(0, [Math]::Round([double]$stats.turns))
   $steps = [Math]::Max(0, [Math]::Round([double]$stats.steps))
@@ -487,13 +495,19 @@ function Apply-Stats($stats) {
   if ($stats.contextPercent -ne $null) { $ctxPct = Clamp01 ([double]$stats.contextPercent) }
   $ctx = if ($ctxPct -ne $null) { ([Math]::Round($ctxPct * 100)).ToString($inv) + "%" } else { "—" }
   if ($stats.contextWindow -ne $null -and [double]$stats.contextWindow -gt 0) {
-    $script:TipCtxDetail = "：约 " + (Format-Tokens ([double]$stats.contextTokens)) + " / " + (Format-Tokens ([double]$stats.contextWindow)) + " tokens"
+    $ctxParts = (Format-Tokens ([double]$stats.contextTokens)) + " / " + (Format-Tokens ([double]$stats.contextWindow)) + " tokens"
+    $script:TipCtxDetail = if ($script:Lang -eq "en") { ": approx. " + $ctxParts } else { "：约 " + $ctxParts }
   } else {
     $script:TipCtxDetail = ""
   }
 
-  $script:Text1.Text = "$turns 轮 $steps 步 · $speed tok/s"
-  $script:Text2.Text = "$total tok · 缓存命中 $cache"
+  if ($script:Lang -eq "en") {
+    $script:Text1.Text = "$turns turns $steps steps · $speed tok/s"
+    $script:Text2.Text = "$total tok · cache hit $cache"
+  } else {
+    $script:Text1.Text = "$turns 轮 $steps 步 · $speed tok/s"
+    $script:Text2.Text = "$total tok · 缓存命中 $cache"
+  }
   $script:Text3.Text = $ctx
   $pctValue = 0.0
   if ($ctxPct -ne $null) { $pctValue = [double]$ctxPct }
@@ -504,9 +518,13 @@ function Apply-Stats($stats) {
 
 function Get-SegmentTip([int]$seg) {
   switch ($seg) {
-    1 { return "本会话的对话轮数、模型请求步数与输出速度（本地估算）" }
-    2 { return "累计消耗 token 与缓存命中率（完成轮次取真实值，进行中为估算）" }
-    3 { return "上下文占用" + $script:TipCtxDetail }
+    1 {
+      return T "本会话的对话轮数、模型请求步数与输出速度（本地估算）" "Conversation turns, model request steps and output speed for this session (local estimate)"
+    }
+    2 {
+      return T "累计消耗 token 与缓存命中率（完成轮次取真实值，进行中为估算）" "Total tokens consumed and cache hit rate (real values for completed turns, estimated for the current turn)"
+    }
+    3 { return (T "上下文占用" "Context usage") + $script:TipCtxDetail }
   }
   return ""
 }
@@ -568,9 +586,9 @@ function Refresh-Stats {
     Update-Position
   } catch {
     $script:FailCount++
-    if ($script:FailCount -eq 1 -or $script:FailCount -eq 15) { Write-Dbg "refresh failed ($($script:FailCount)): $($_.Exception.Message)" }
-    if ($script:FailCount -ge 6) { Hide-Overlay }
-    if ($script:FailCount -ge 15) { Stop-Timers; $win.Close() }
+    if ($script:FailCount -eq 1 -or $script:FailCount -eq 3) { Write-Dbg "refresh failed ($($script:FailCount)): $($_.Exception.Message)" }
+    if ($script:FailCount -ge 2) { Hide-Overlay }
+    if ($script:FailCount -ge 3) { Stop-Overlay }
   }
 }
 
@@ -674,7 +692,7 @@ function Update-Position {
   }
   if ($script:QoderHwnd -eq [IntPtr]::Zero) {
     Hide-Overlay
-    if (([DateTime]::Now - $script:LastQoderSeen).TotalSeconds -gt 15) { Stop-Timers; $win.Close() }
+    if (([DateTime]::Now - $script:LastQoderSeen).TotalSeconds -gt 15) { Stop-Overlay }
     return
   }
   if ([QtsNative]::IsIconic($script:QoderHwnd) -or -not [QtsNative]::IsWindowVisible($script:QoderHwnd)) {
@@ -682,7 +700,7 @@ function Update-Position {
     return
   }
   $script:LastQoderSeen = [DateTime]::Now
-  if ($script:FailCount -ge 6) { return }
+  if ($script:FailCount -ge 2) { return }
   if ($script:OverlayHwnd -eq [IntPtr]::Zero) { return }
   $qr = [QtsNative+RECT]::new()
   $or = [QtsNative+RECT]::new()
@@ -710,7 +728,7 @@ function Update-Position {
   [void][QtsNative]::SetWindowPos($script:OverlayHwnd, [IntPtr]::Zero, $x, $y, 0, 0, $flags)
 
   # 仅当当前视图的页头标题匹配到本地会话时才显示（初始主界面无标题、设置页标题不匹配，均隐藏）
-  if ($script:HasStats -and $script:FailCount -lt 3 -and $script:TitleMatched) {
+  if ($script:HasStats -and $script:FailCount -lt 2 -and $script:TitleMatched) {
     Show-Overlay
     # 主窗口在前台且气泡未显示时校准行位置与缩放
     if ([DateTime]::Now -ge $script:CalibNext -and -not $script:TipShown -and [QtsNative]::GetForegroundWindow() -eq $script:QoderHwnd) {
@@ -824,6 +842,12 @@ function Stop-Timers {
   $script:TrackTimer.Stop()
   $script:StatsTimer.Stop()
   $script:HoverTimer.Stop()
+}
+function Stop-Overlay {
+  Stop-Timers
+  try { $tipWin.Close() } catch { }
+  try { $win.Close() } catch { }
+  try { [System.Windows.Threading.Dispatcher]::CurrentDispatcher.InvokeShutdown() } catch { }
 }
 
 $win.Add_SourceInitialized({

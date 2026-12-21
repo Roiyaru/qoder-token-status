@@ -22,6 +22,11 @@
     --accent: #1f9d63;
     --accent-soft: rgba(31, 157, 99, 0.12);
     --active-soft: rgba(178, 106, 9, 0.12);
+    --row-hover: rgba(31, 157, 99, 0.06);
+    --stat-blue: #3b82f6;
+    --stat-violet: #7c6cf0;
+    --stat-teal: #14a3a0;
+    --stat-rose: #d95f95;
   }
   :root[data-theme="dark"] {
     color-scheme: dark;
@@ -40,6 +45,11 @@
     --accent: #3ecf8e;
     --accent-soft: rgba(62, 207, 142, 0.14);
     --active-soft: rgba(224, 160, 74, 0.15);
+    --row-hover: rgba(255, 255, 255, 0.045);
+    --stat-blue: #5aa2ff;
+    --stat-violet: #9b8cff;
+    --stat-teal: #35c5c1;
+    --stat-rose: #ef82ae;
   }
   * { box-sizing: border-box; }
   html, body { margin: 0; }
@@ -91,26 +101,56 @@
   .panel-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 18px; }
   .panel-head h1 { margin: 0; font-size: 18px; font-weight: 600; color: var(--title); letter-spacing: .2px; }
   .panel-sub { margin: 4px 0 0; font-size: 12px; color: var(--meta); }
+  .panel-disclaimer { margin: 3px 0 0; font-size: 11.5px; color: var(--meta); opacity: .85; }
   #panel-updated { font-size: 12px; color: var(--meta); white-space: nowrap; }
 
-  .hero {
-    background: var(--card);
-    border: 1px solid var(--card-border);
-    border-radius: 12px;
-    padding: 16px 18px;
-    margin-bottom: 20px;
-  }
-  .hero-top { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; min-width: 0; }
-  .hero-title { font-size: 14px; font-weight: 600; color: var(--title); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-  .hero-sub { margin-left: auto; font-size: 12px; color: var(--meta); white-space: nowrap; flex: none; }
-  .hero .bar { justify-content: flex-start; column-gap: 22px; }
-
   .group { margin-bottom: 18px; }
-  .group-head { display: flex; align-items: center; gap: 8px; padding: 4px 2px 8px; color: var(--title); font-size: 13px; font-weight: 600; min-width: 0; }
+  .group-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0 -8px 8px;
+    padding: 6px 8px;
+    border-radius: 8px;
+    color: var(--title);
+    font-size: 13px;
+    font-weight: 600;
+    min-width: 0;
+    cursor: pointer;
+    user-select: none;
+  }
+  .group-head:hover { background: var(--row-hover); }
+  .group-head:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
   .group-head > svg { flex: none; color: var(--icon); }
+  .group-head .chevron { transition: transform .15s ease; }
+  .group.open .group-head .chevron { transform: rotate(90deg); }
   .group-name { flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .group-path { color: var(--meta); font-weight: 400; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
   .group-count { margin-left: auto; color: var(--meta); font-weight: 400; font-size: 12px; white-space: nowrap; flex: none; }
+
+  .project-detail { margin: 2px 0 12px; }
+  .detail-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(168px, 1fr)); gap: 10px; }
+  .stat-card {
+    position: relative;
+    overflow: hidden;
+    background: var(--card);
+    border: 1px solid var(--card-border);
+    border-radius: 10px;
+    padding: 12px 14px 11px 16px;
+    min-width: 0;
+  }
+  .stat-card::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--accent); }
+  .stat-card.k-output::before { background: var(--stat-blue); }
+  .stat-card.k-input::before { background: var(--stat-violet); }
+  .stat-card.k-requests::before { background: var(--stat-teal); }
+  .stat-card.k-speed::before { background: var(--warn); }
+  .stat-card.k-compact::before { background: var(--stat-rose); }
+  .stat-label { font-size: 12px; color: var(--meta); margin-bottom: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .stat-value { font-size: 24px; line-height: 1.15; font-weight: 700; color: var(--title); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .stat-value .unit { font-size: 12px; font-weight: 500; color: var(--meta); margin-left: 4px; }
+  .stat-sub { margin-top: 6px; font-size: 11.5px; line-height: 1.35; color: var(--meta); white-space: normal; overflow-wrap: anywhere; }
+  .detail-note { padding: 12px 14px; border: 1px dashed var(--card-border); border-radius: 10px; color: var(--meta); font-size: 12px; background: var(--card); }
+  .detail-foot { margin-top: 8px; font-size: 11.5px; color: var(--meta); }
 
   .session {
     background: var(--card);
@@ -118,8 +158,13 @@
     border-radius: 10px;
     padding: 12px 16px;
     margin-bottom: 8px;
+    cursor: pointer;
+    user-select: none;
   }
+  .session:hover { border-color: var(--icon); }
+  .session:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
   .session.current { border-color: var(--accent); }
+  .session.open { border-color: var(--accent); }
   .session-top { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; min-width: 0; }
   .session-title { font-size: 13px; font-weight: 600; color: var(--title); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
   .badge { flex: none; font-size: 11px; line-height: 1; padding: 3px 6px; border-radius: 999px; white-space: nowrap; }
@@ -133,7 +178,7 @@
   @media (max-width: 640px) {
     #root[data-mode="fullscreen"] { padding: 20px 16px 28px; }
     .panel-head { flex-direction: column; align-items: flex-start; gap: 6px; }
-    .hero .bar, .session .bar { column-gap: 14px; }
+    .session .bar { column-gap: 14px; }
   }
   @media (prefers-reduced-motion: reduce) { .ring .fill { transition: none; } }
 </style>
@@ -144,11 +189,11 @@
     <div class="bar" id="bar" role="group" aria-label="当前会话 Token 状态">
       <span class="seg" id="speed-seg" title="轮数与步数 · 输出速度">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></svg>
-        <span><span id="turns">—</span> 轮 <span id="steps">—</span> 步 · <span id="speed">—</span> tok/s</span>
+        <span><span id="turns">—</span> <span id="lbl-turns">轮</span> <span id="steps">—</span> <span id="lbl-steps">步</span> · <span id="speed">—</span> tok/s</span>
       </span>
       <span class="seg" id="total-seg" title="累计 token 与缓存命中率">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5"/><path d="M3 12a9 3 0 0 0 18 0"/></svg>
-        <span><span id="total">—</span> tok · 缓存命中 <span id="cache">—</span></span>
+        <span><span id="total">—</span> tok · <span id="lbl-cache">缓存命中</span> <span id="cache">—</span></span>
       </span>
       <span class="seg" id="ctx-seg" data-level="ok" title="上下文占用">
         <svg class="ring" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><circle class="track" cx="8" cy="8" r="6.5"/><circle class="fill" id="ring-fill" cx="8" cy="8" r="6.5"/></svg>
@@ -160,13 +205,13 @@
   <section id="panel" aria-label="本地项目会话 Token 状态">
     <header class="panel-head">
       <div>
-        <h1>Token 状态栏</h1>
-        <p class="panel-sub">本地项目会话 · 每分钟自动刷新 · 静止会话复用上次活跃数据</p>
+        <h1 id="panel-title">Token 状态栏</h1>
+        <p class="panel-sub" id="panel-sub">本地项目会话 · 每分钟自动刷新 · 静止会话复用上次活跃数据</p>
+        <p class="panel-disclaimer" id="panel-disclaimer">所有数据来源本地简易统计，仅供参考，如有错误，具体调用数据以服务提供方后台数据为准。</p>
       </div>
       <span id="panel-updated"></span>
     </header>
-    <section id="current-card" class="hero" hidden></section>
-    <div id="sessions"><div class="panel-loading">正在读取本地项目会话…</div></div>
+    <div id="sessions"><div class="panel-loading" id="panel-loading">正在读取本地项目会话…</div></div>
     <div id="panel-empty" class="panel-loading" hidden>暂无本地项目会话数据</div>
   </section>
   <div id="error" role="status" aria-live="polite" hidden></div>

@@ -20,6 +20,13 @@ jobs:
           VERSION="$(curl -fsSL "$BASE/.qoder-plugin/plugin.json" | python3 -c "import json,sys; print(json.load(sys.stdin)['version'])")"
           ZIP_NAME="qoder-token-status-${VERSION}.zip"
           curl -fsSL -o "$ZIP_NAME" "$BASE/dist/${ZIP_NAME}"
+          NOTES_SOURCE="release-notes-source.md"
+          if curl -fsSL -o "$NOTES_SOURCE" "$BASE/docs/release-notes-${VERSION}.md"; then
+            echo "has_notes=true" >> "$GITHUB_OUTPUT"
+          else
+            rm -f "$NOTES_SOURCE"
+            echo "has_notes=false" >> "$GITHUB_OUTPUT"
+          fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "tag=v${VERSION}" >> "$GITHUB_OUTPUT"
           echo "zip=$ZIP_NAME" >> "$GITHUB_OUTPUT"
@@ -34,13 +41,22 @@ jobs:
           ZIP: ${{ steps.meta.outputs.zip }}
           SHA256: ${{ steps.meta.outputs.sha256 }}
         run: |
-          cat > release-notes.md <<EOF
+          if [ "${{ steps.meta.outputs.has_notes }}" = "true" ]; then
+            cat release-notes-source.md > release-notes.md
+          else
+            cat > release-notes.md <<EOF
           ## Qoder Token 状态栏 v${VERSION}
 
           主界面底部自适应叠加条（Windows）、即时悬停说明、跟随当前查看会话；全程本地只读、无云端依赖。
+          EOF
+          fi
+          cat >> release-notes.md <<EOF
+
+          ---
 
           ### 安装 / Install
           下载下方 \`qoder-token-status-${VERSION}.zip\`，在 Qoder CN 的扩展 / 插件管理中以本地插件 ZIP 导入并启用，然后重载插件或重启 Qoder。
+          Download \`qoder-token-status-${VERSION}.zip\` below and import it as a local plugin ZIP in Qoder CN, then reload the plugin or restart Qoder.
 
           - SHA-256: \`${SHA256}\`
           - 说明文档 / Docs: https://github.com/${{ github.repository }}#readme

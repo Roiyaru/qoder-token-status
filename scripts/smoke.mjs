@@ -156,12 +156,14 @@ try {
   assert.ok(rawTools.some((tool) => tool.name === "open_token_status"));
   assert.deepEqual(rawTools.find((tool) => tool.name === "token_status_snapshot")._meta.ui.visibility, ["app"]);
   assert.deepEqual(rawTools.find((tool) => tool.name === "token_status_sessions")._meta.ui.visibility, ["app"]);
+  assert.deepEqual(rawTools.find((tool) => tool.name === "token_status_project")._meta.ui.visibility, ["app"]);
 
   const openTool = rawTools.find((tool) => tool.name === "open_token_status");
   const inline = (await call("resources/read", { uri: openTool._meta.ui.resourceUri })).result.contents[0];
   assert.equal(inline.mimeType, "text/html;profile=mcp-app");
   assert.deepEqual(inline._meta["qoder/ui"], { availableDisplayModes: ["inline", "fullscreen"], preferredDisplayMode: "inline" });
   assert.match(inline.text, /id="turns"/);
+  assert.match(inline.text, /所有数据来源本地简易统计，仅供参考，如有错误，具体调用数据以服务提供方后台数据为准。/);
 
   const open = await call("tools/call", {
     name: "open_token_status",
@@ -171,6 +173,7 @@ try {
   const stats = open.result.structuredContent;
   assert.equal(stats.sessionId, sessionId);
   assert.equal(stats.cached, false, "first snapshot computes fresh metrics");
+  assert.equal(stats.compactionCount, 0, "compaction count falls back to 0 without app database");
   assert.equal(stats.turns, 2, "two human prompts");
   assert.equal(stats.steps, 3, "three model responses");
   assert.ok(stats.tokPerSec > 0, "generation speed estimated from timestamps");
@@ -307,6 +310,33 @@ try {
   assert.equal(snapAgain.result.structuredContent.cached, true, "idle session snapshot reuses last active data");
   assert.equal(snapAgain.result.structuredContent.updatedAt, snapAfterData.updatedAt);
   assert.equal(snapAgain.result.structuredContent.turns, 3);
+
+  // --- Project detail aggregate (click project on the page) ---
+  for (const bad of [{}, { projectKey: "" }, { projectKey: 1 }, { projectKey: "x", extra: 1 }]) {
+    const badProject = await call("tools/call", { name: "token_status_project", arguments: bad });
+    assert.equal(badProject.result.isError, true, `invalid project arguments rejected: ${JSON.stringify(bad)}`);
+  }
+  const projectResult = await call("tools/call", { name: "token_status_project", arguments: { projectKey: "Demo-Project" } });
+  const projectData = projectResult.result.structuredContent;
+  assert.equal(projectData.projectKey, "Demo-Project");
+  assert.equal(projectData.sessionCount, 1);
+  assert.equal(projectData.turns, 3, "project turns aggregate");
+  assert.equal(projectData.steps, 4, "project steps aggregate");
+  assert.equal(projectData.totalTokens, data3.sessions[0].totalTokens);
+  assert.equal(projectData.inputTokens + projectData.outputTokens, projectData.totalTokens, "input + output = total tokens");
+  assert.ok(projectData.cachedTokens >= 0 && projectData.cachedTokens <= projectData.inputTokens);
+  assert.ok(projectData.cacheHit >= 0 && projectData.cacheHit <= 1);
+  assert.equal(projectData.compactionCount, 0, "project compactions aggregate");
+  assert.ok(projectData.tokPerSecAvg > 0);
+  assert.ok(projectData.tokPerSecMax >= projectData.tokPerSecMin && projectData.tokPerSecMin > 0);
+  assert.match(projectResult.result.content[0].text, /Demo-Project/);
+  const emptyProject = await call("tools/call", { name: "token_status_project", arguments: { projectKey: "No-Such-Project" } });
+  assert.equal(emptyProject.result.structuredContent.sessionCount, 0);
+  const otherProject = await call("tools/call", { name: "token_status_project", arguments: { projectKey: "Other-Project" } });
+  const otherData = otherProject.result.structuredContent;
+  assert.equal(otherData.sessionCount, 1, "project summary only includes that project's sessions");
+  assert.equal(otherData.turns, 2);
+  assert.notEqual(otherData.totalTokens, projectData.totalTokens, "different projects have independent totals");
 
   // --- Page script against a simulated host ---
   const nodes = new Map();
@@ -485,6 +515,12 @@ try {
         steps: 265,
         tokPerSec: 56.4,
         totalTokens: 46300000,
+        inputTokens: 46000000,
+        outputTokens: 300000,
+        cachedTokens: 45540000,
+        stepSpeedMin: 12.5,
+        stepSpeedMax: 88.2,
+        compactionCount: 0,
         totalTokensEstimated: false,
         cacheHit: 0.99,
         contextPercent: 0.25,
@@ -504,6 +540,12 @@ try {
         steps: 2,
         tokPerSec: 20,
         totalTokens: 1200,
+        inputTokens: 1000,
+        outputTokens: 200,
+        cachedTokens: 500,
+        stepSpeedMin: 10,
+        stepSpeedMax: 30,
+        compactionCount: 1,
         totalTokensEstimated: true,
         cacheHit: 0.5,
         contextPercent: 0.82,
@@ -518,21 +560,103 @@ try {
   deliver({ id: listPoll.id, result: { content: [{ type: "text", text: "ok" }], structuredContent: listSample } });
   await flush();
   assert.equal(node("#error").hidden, true);
-  assert.match(node("#panel-updated").textContent, /更新于/);
-  assert.equal(node("#current-card").hidden, false);
-  assert.match(node("#current-card").innerHTML, /演示会话/);
-  assert.match(node("#current-card").innerHTML, /46\.3M/);
+  assert.match(node("#panel-updated").textContent, /更新于 \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/);
   const listHtml = node("#sessions").innerHTML;
+  assert.ok(!listHtml.includes("current-card"), "top current-session card is removed");
   assert.match(listHtml, /Demo-Project/);
   assert.match(listHtml, /Other-Project/);
   assert.match(listHtml, /1 个会话/);
   assert.match(listHtml, /当前/);
-  assert.match(listHtml, /上次活跃/);
+  assert.match(listHtml, /未活跃/);
+  assert.match(listHtml, /最近活跃 \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/, "activity times use unified wording with date and local time");
+  assert.ok(!listHtml.includes("上次活跃") && !listHtml.includes("最近活动"), "activity wording is unified");
   assert.match(listHtml, /旧会话 &lt;b&gt;/);
   assert.ok(!listHtml.includes("<b>"), "session titles are escaped");
   assert.equal(node("#panel-empty").hidden, true);
-  deliver({ method: "ui/notifications/host-context-changed", params: { theme: "light", displayMode: "inline" } });
+
+  // Clicking a project header expands its detailed aggregate cards.
+  const clickHandler = node("#sessions").handlers.get("click");
+  assert.ok(clickHandler, "session list handles project clicks");
+  clickHandler({ target: { closest: () => ({ dataset: { projectKey: "D:\\Demo\\Project" } }) } });
+  await flush();
+  const projectPoll = sent.filter((message) => message.method === "tools/call").at(-1);
+  assert.notEqual(projectPoll.id, listPoll.id);
+  assert.equal(projectPoll.params.name, "token_status_project");
+  assert.equal(JSON.stringify(projectPoll.params.arguments), JSON.stringify({ projectKey: "D:\\Demo\\Project" }));
+  const projectSample = {
+    projectKey: "D:\\Demo\\Project",
+    project: "Demo-Project",
+    projectPath: "D:\\Demo\\Project",
+    generatedAt: "2026-01-01T00:05:30.000Z",
+    sessionCount: 2,
+    turns: 3,
+    steps: 267,
+    totalTokens: 46301200,
+    inputTokens: 46000000,
+    outputTokens: 301200,
+    cachedTokens: 45540000,
+    cacheHit: 0.99,
+    compactionCount: 2,
+    tokPerSecAvg: 56.4,
+    tokPerSecMax: 88.2,
+    tokPerSecMin: 12.5,
+    totalTokensEstimated: false,
+  };
+  deliver({ id: projectPoll.id, result: { content: [{ type: "text", text: "ok" }], structuredContent: projectSample } });
+  await flush();
+  const detailHtml = node("#sessions").innerHTML;
+  assert.match(detailHtml, /project-detail/);
+  assert.match(detailHtml, /Token 合计 · 全部/);
+  assert.match(detailHtml, /总缓存 45\.5M/);
+  assert.match(detailHtml, /输出 Token/);
+  assert.match(detailHtml, /模型生成的输出 token/);
+  assert.ok(!detailHtml.includes("输出缓存"), "output cache text removed");
+  assert.match(detailHtml, /输入 Token/);
+  assert.match(detailHtml, /输入缓存 45\.5M/);
+  assert.match(detailHtml, /请求总次数/);
+  assert.match(detailHtml, /请求总步数/);
+  assert.match(detailHtml, /上下文压缩次数/);
+  assert.match(detailHtml, /会话上下文被压缩\/摘要的次数/);
+  assert.match(detailHtml, /k-compact[\s\S]*2/);
+  assert.match(detailHtml, /267/);
+  assert.match(detailHtml, /平均 tok\/s/);
+  assert.match(detailHtml, /最大 tok\/s/);
+  assert.match(detailHtml, /最小 tok\/s/);
+  assert.match(detailHtml, /本项目共 2 个本地会话/);
+
+  // Clicking a session card expands that session's own detailed totals inline.
+  clickHandler({
+    target: {
+      closest: (selector) => (selector === "[data-session-key]" ? { dataset: { sessionKey: "sess-old" } } : null),
+    },
+  });
+  await flush();
+  const sessionDetailHtml = node("#sessions").innerHTML;
+  assert.match(sessionDetailHtml, /session-detail/);
+  assert.match(sessionDetailHtml, /本次会话汇总/);
+  assert.match(sessionDetailHtml, /session-detail[\s\S]*1\.2K/, "session detail shows that session's own total tokens");
+  assert.match(sessionDetailHtml, /session-detail[\s\S]*模型生成的输出 token/);
+  assert.ok(!sessionDetailHtml.includes("输出缓存"), "session detail omits output cache text");
+  assert.match(sessionDetailHtml, /session-detail[\s\S]*最小 tok\/s/);
+
+  // English UI follows host locale and re-renders the list and open details.
+  deliver({ method: "ui/notifications/host-context-changed", params: { theme: "light", displayMode: "fullscreen", locale: "en-US" } });
+  assert.equal(document.documentElement.lang, "en");
+  assert.equal(document.title, "Token Status Bar");
+  assert.equal(node("#panel-title").textContent, "Token Status Bar");
+  assert.match(node("#panel-disclaimer").textContent, /All data comes from simple local estimation/);
+  const enHtml = node("#sessions").innerHTML;
+  assert.match(enHtml, /Total Tokens · All/);
+  assert.match(enHtml, /Context Compactions/);
+  assert.match(enHtml, /Last active \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/);
+  assert.match(enHtml, /Current/);
+  assert.match(enHtml, /Idle/);
+  assert.match(enHtml, /This session summary/);
+  assert.match(enHtml, /This project: 2 local sessions/);
+  assert.ok(!enHtml.includes("上下文压缩次数") && !enHtml.includes("请求总次数") && !enHtml.includes("最近活跃"), "English labels replace Chinese UI text");
+  deliver({ method: "ui/notifications/host-context-changed", params: { theme: "light", displayMode: "inline", locale: "zh-CN" } });
   assert.equal(node("#root").dataset.mode, "inline");
+  assert.equal(node("#panel-title").textContent, "Token 状态栏");
 
   deliver({ id: "close", method: "ui/resource-teardown" });
   await flush();
@@ -541,7 +665,7 @@ try {
   assert.equal(events.size, 0, "window listeners removed on teardown");
 
   console.log(
-    "Passed: MCP tools/resources, argument validation, transcript metrics fixture, local project session list and idle snapshot cache, entrypoints, page handshake, initial render, minute-level polling refresh, fullscreen session list, error state, theme/fullscreen handling, and teardown cleanup.",
+    "Passed: MCP tools/resources, argument validation, transcript metrics fixture, local project session list and idle snapshot cache, project detail aggregate, entrypoints, page handshake, initial render, minute-level polling refresh, fullscreen session list and project detail expansion, error state, theme/fullscreen handling, and teardown cleanup.",
   );
 } finally {
   for (const item of pending.values()) clearTimeout(item.timer);

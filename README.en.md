@@ -9,7 +9,7 @@
 [简体中文](README.md) · English
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-0.5.4-blue.svg)](dist/qoder-token-status-0.5.4.zip)
+[![Version](https://img.shields.io/badge/version-0.5.5-blue.svg)](dist/qoder-token-status-0.5.5.zip)
 [![Platform](https://img.shields.io/badge/Qoder%20CN-Desktop%20%C2%B7%20Windows-lightgrey.svg)](#compatibility-and-limitations)
 [![Local only](https://img.shields.io/badge/network-localhost%20only-success.svg)](#privacy-and-network)
 
@@ -44,7 +44,10 @@
 - **Instant hover tooltips**
   - Hovering a segment immediately shows a tooltip in the same style as the native footer, positioned directly above that segment so it never covers the status bar. It hides as soon as the pointer leaves.
 - **Local project session overview (sidebar view)**
-  - Lists local opened project sessions by project: project, session title, last active time, turns/steps, tok/s, total tokens, cache hit rate and context usage; the current session is highlighted at the top.
+  - Lists local opened project sessions by project: project, session title, last active time (system local timezone with date), turns/steps, tok/s, total tokens, cache hit rate and context usage; the current session is highlighted in the list and the project list is centered.
+  - Clicking any project header expands that project's own summary cards: total tokens (with total cache and hit rate), input tokens (with input cache), output tokens, total requests/steps, context compactions, and average / max / min tok/s; each project aggregates only its own local sessions.
+  - Clicking any session card expands the same summary cards for that session alone, inline beneath it.
+  - Full Chinese/English UI: when Qoder's interface language is English, the page, overlay status bar and tooltips switch to English automatically, with wrapping text that never truncates or overlaps.
   - The page refreshes once per minute instead of every few seconds; idle sessions are not re-parsed or re-queried and show their last active snapshot.
   - The overlay (5s) and inline card (1 min) single-session snapshots share the same idea: a fingerprint of transcript size/mtime, session update time, context snapshot and appearance lets idle sessions return their last active data without recomputation.
 - **Follows the session you are viewing**
@@ -80,7 +83,7 @@
 
 ### Option 1: Import the release ZIP (recommended)
 
-1. Download [`dist/qoder-token-status-0.5.4.zip`](dist/qoder-token-status-0.5.4.zip).
+1. Download [`dist/qoder-token-status-0.5.5.zip`](dist/qoder-token-status-0.5.5.zip).
 2. In Qoder CN, import it as a **local plugin ZIP** in Extensions / plugin management and enable it.
 3. Reload plugins in the Extensions view (or restart Qoder). The bottom status bar appears automatically.
 

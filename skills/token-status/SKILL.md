@@ -1,6 +1,6 @@
 ---
 name: token-status
-description: 显示当前 Qoder 会话的 token 状态栏：轮数与步数、输出速度 tok/s、累计 token、缓存命中率与上下文占用。当用户提到 token 状态、状态栏、当前会话用了多少 token、生成速度、缓存命中、上下文占用等需求时使用。数据来自本机只读统计，不联网。
+description: 显示当前 Qoder 会话的 token 状态栏：轮数与步数、输出速度 tok/s、累计 token、缓存命中率、上下文占用与上下文压缩次数。当用户提到 token 状态、状态栏、当前会话用了多少 token、生成速度、缓存命中、上下文占用、上下文压缩等需求时使用。数据来自本机只读统计，不联网。 / Show the current Qoder session's token status: turns/steps, output speed (tok/s), total tokens, cache hit rate, context usage and context compactions. Use when the user asks about token status, token usage, generation speed, cache hits, context usage or context compactions. Local read-only stats, no network.
 ---
 
 # Token 状态栏
