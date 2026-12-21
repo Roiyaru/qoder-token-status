@@ -47,7 +47,8 @@ jobs:
             cat > release-notes.md <<EOF
           ## Qoder Token 状态栏 v${VERSION}
 
-          主界面底部自适应叠加条（Windows）、即时悬停说明、跟随当前查看会话；全程本地只读、无云端依赖。
+          主界面底部自适应叠加条（Windows 已实机验证；macOS / Linux 为理论适配，无实机验证）、即时悬停说明、跟随当前查看会话；全程本地只读、无云端依赖。
+          Main-window bottom overlay (Windows verified on hardware; macOS / Linux theoretical ports, not verified on hardware), instant hover tooltips and current-session tracking; local read-only with no cloud dependency.
           EOF
           fi
           cat >> release-notes.md <<EOF

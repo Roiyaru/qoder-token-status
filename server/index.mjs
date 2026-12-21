@@ -3,22 +3,18 @@
 // metrics from local, read-only sources (see stats.mjs).
 
 import { readFile } from "node:fs/promises";
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
 import http from "node:http";
-import { spawn } from "node:child_process";
-import { fileURLToPath } from "node:url";
 import { getSessionStats, findSessionIdByTitle, listProjectSessions, getProjectStats, detectInterfaceLanguage } from "./stats.mjs";
+import { startOverlay } from "./overlay.mjs";
 
 const RESOURCE_INLINE = "ui://qoder-token-status/status.html";
 const RESOURCE_VIEW = "ui://qoder-token-status/panel.html";
-const SERVER_INFO = { name: "qoder-token-status", version: "0.5.6" };
+const SERVER_INFO = { name: "qoder-token-status", version: "0.6.0" };
 
 const SESSION_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
 const LOCAL_HTTP_PORT = Number(process.env.QODER_TOKEN_STATUS_PORT) || 47821;
-const OVERLAY_ENABLED =
-  process.platform === "win32" && !process.env.QODER_TOKEN_STATUS_HOME && !process.env.QODER_TOKEN_STATUS_NO_OVERLAY;
+// Overlay support: Windows (PowerShell/WPF), macOS (JXA/Cocoa), Linux (Python 3 + GTK 3 on X11).
+const OVERLAY_ENABLED = !process.env.QODER_TOKEN_STATUS_HOME && !process.env.QODER_TOKEN_STATUS_NO_OVERLAY;
 
 const pageScript = (await readFile(new URL("../app/status.js", import.meta.url), "utf8")).replaceAll("</script", "<\\/script");
 const pageHtml = (await readFile(new URL("../app/status.html", import.meta.url), "utf8")).replace("/* APP_SCRIPT */", () => pageScript);
@@ -382,91 +378,6 @@ function startLocalServer() {
   });
 }
 
-function overlayLogPath() {
-  return path.join(os.tmpdir(), "qoder-token-status-overlay.log");
-}
-
-function appendOverlayLog(line) {
-  try {
-    const file = overlayLogPath();
-    if (fs.existsSync(file) && fs.statSync(file).size > 256 * 1024) fs.truncateSync(file, 0);
-    fs.appendFileSync(file, `[${new Date().toISOString()}] ${line}\n`);
-  } catch {
-    // logging must never break the server
-  }
-}
-
-// Prefer PowerShell 7 (pwsh) when available, fall back to Windows PowerShell 5.1.
-// lstat is used instead of existsSync/stat because Store-installed pwsh is an
-// app execution alias (reparse point) that stat() rejects with EACCES.
-function pathExists(target) {
-  try {
-    fs.lstatSync(target);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-function findPwsh() {
-  if (process.env.QODER_TOKEN_STATUS_NO_PWSH) return null;
-  const candidates = [];
-  if (process.env.QODER_TOKEN_STATUS_PWSH) candidates.push(process.env.QODER_TOKEN_STATUS_PWSH);
-  const programFiles = process.env.ProgramFiles || "C:\\Program Files";
-  const localAppData = process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local");
-  candidates.push(path.join(programFiles, "PowerShell", "7", "pwsh.exe"));
-  candidates.push(path.join(localAppData, "Microsoft", "WindowsApps", "pwsh.exe"));
-  candidates.push(path.join(programFiles, "PowerShell", "7-preview", "pwsh.exe"));
-  for (const dir of (process.env.PATH || "").split(path.delimiter)) {
-    const clean = dir.trim().replace(/^"|"$/g, "");
-    if (clean) candidates.push(path.join(clean, "pwsh.exe"));
-  }
-  for (const candidate of candidates) {
-    if (pathExists(candidate)) return candidate;
-  }
-  return null;
-}
-
-function startOverlay(port) {
-  const script = fileURLToPath(new URL("../overlay/overlay.ps1", import.meta.url));
-  const systemRoot = process.env.SystemRoot || process.env.windir || "C:\\Windows";
-  const psExe = findPwsh() || `${systemRoot}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`;
-  try {
-    const fd = fs.openSync(overlayLogPath(), "a");
-    let child;
-    try {
-      // Not detached: detached PowerShell processes exit immediately on Windows.
-      // The overlay exits on its own once the stats endpoint or Qoder disappears.
-      child = spawn(
-        psExe,
-        [
-          "-NoProfile",
-          "-ExecutionPolicy",
-          "Bypass",
-          "-STA",
-          "-WindowStyle",
-          "Hidden",
-          "-File",
-          script,
-          "-Port",
-          String(port),
-          "-LogPath",
-          overlayLogPath(),
-        ],
-        { stdio: ["ignore", "ignore", fd], windowsHide: true },
-      );
-    } finally {
-      fs.closeSync(fd);
-    }
-    appendOverlayLog(`spawned overlay pid=${child.pid} port=${port} shell=${psExe}`);
-    child.on("error", (error) => appendOverlayLog(`spawn error: ${error?.message ?? error}`));
-    child.on("exit", (code, signal) => appendOverlayLog(`overlay exited code=${code} signal=${signal}`));
-    child.unref();
-  } catch (error) {
-    appendOverlayLog(`spawn failed: ${error?.message ?? error}`);
-  }
-}
-
 const localServer = await startLocalServer();
-if (localServer && OVERLAY_ENABLED) startOverlay(localServer.port);
+if (localServer && OVERLAY_ENABLED) startOverlay({ port: localServer.port });
 

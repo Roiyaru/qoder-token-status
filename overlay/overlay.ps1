@@ -1,6 +1,10 @@
-# Qoder Token 状态栏 - 主界面底部叠加层 (Windows PowerShell + WPF)
+# Qoder Token 状态栏 - 主界面底部叠加层 (Windows PowerShell 7 / WPF)
+# 依赖策略：仅支持最新稳定版 PowerShell 7 (pwsh)；不再支持 Windows PowerShell 5.1。
+# 由 server/adapters.mjs 的 win32-pwsh7-wpf 适配器探测版本后拉起；未来 PowerShell 主版本
+# 若保持兼容将自动被识别为前向兼容。
 # 不修改 Qoder 安装文件：创建一个透明的、鼠标穿透的附属窗口，作为 Qoder 主窗口
-# 的 owned window 停靠在主窗口底部中间，每 5 秒从插件的本地 HTTP 端点读取数据。
+# 的 owned window 停靠在主窗口底部中间，每 3 秒从插件的本地 HTTP 端点读取数据
+# （数据 30 秒无变化后停止实时刷新并保留上次快照，仅每 15 秒探活）。
 # 仅在当前显示的是具体会话（页头标题可匹配到本地会话，含在主界面发起的任务）时
 # 才显示；初始主界面（无对话）与设置等非会话页面隐藏。
 # 悬停各段时在段上方显示与原生页脚一致的气泡说明（鼠标穿透，轮询光标位置实现）。
@@ -22,6 +26,30 @@ function Write-Dbg([string]$msg) {
     Add-Content -LiteralPath $script:LogPath -Value ("[{0:HH:mm:ss.fff}] {1}" -f (Get-Date), $msg) -Encoding UTF8
   } catch { }
 }
+
+if ($PSVersionTable.PSVersion.Major -lt 7) {
+  Write-Dbg ("unsupported PowerShell " + $PSVersionTable.PSVersion.ToString() + "; PowerShell 7+ (stable) is required")
+  exit 2
+}
+
+# 刷新策略（与 server/refresh-policy.mjs 及 macOS / Linux 叠加条保持一致）：
+# 实时刷新 3 秒；数据 30 秒无变化后停止 3 秒实时刷新（保留上次快照），仅每 15 秒探活；
+# 切换任务/会话标题后立即拉取一次对应会话快照。均可通过环境变量调整。
+function Get-EnvNumber([string]$name, [double]$default, [double]$min, [double]$max) {
+  $raw = [Environment]::GetEnvironmentVariable($name)
+  if (-not [string]::IsNullOrWhiteSpace($raw)) {
+    $value = 0.0
+    if ([double]::TryParse($raw, [System.Globalization.NumberStyles]::Float, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$value)) {
+      if ($value -lt $min) { $value = $min }
+      if ($value -gt $max) { $value = $max }
+      return $value
+    }
+  }
+  return $default
+}
+$script:RefreshMs = [int](Get-EnvNumber "QODER_TOKEN_STATUS_REFRESH_MS" 3000 1000 60000)
+$script:IdleMs = [int](Get-EnvNumber "QODER_TOKEN_STATUS_IDLE_MS" 30000 5000 600000)
+$script:IdleProbeMs = [int](Get-EnvNumber "QODER_TOKEN_STATUS_IDLE_PROBE_MS" 15000 5000 300000)
 
 $script:Lang = "zh"
 function T([string]$zh, [string]$en) {
@@ -240,6 +268,15 @@ $script:CalibPending = $null
 $script:TitleMatched = $false
 $script:LastGeomKey = ""
 $script:DisplayedTitle = $null
+$script:LastStatsSig = $null
+$script:LastSessionId = $null
+$script:LastChangeAt = [DateTime]::UtcNow
+$script:LastUiKey = $null
+$script:IsIdle = $false
+$script:LastTitleMatched = $null
+$script:LastUnmatchedFetchAt = [DateTime]::MinValue
+$script:LastTitleWatch = [DateTime]::MinValue
+$script:WasForeground = $false
 $script:HoverLogs = 0
 $script:TipCtxDetail = ""
 
@@ -564,28 +601,130 @@ function Get-DisplayedSessionTitle {
   }
 }
 
+function Get-StatsSignature($json) {
+  $fields = @(
+    "sessionId", "title", "turns", "steps", "tokPerSec", "totalTokens", "inputTokens", "outputTokens",
+    "cachedTokens", "cacheHit", "compactionCount", "contextPercent", "contextTokens", "contextWindow",
+    "model", "reasoningEffort", "updatedAt"
+  )
+  $parts = foreach ($field in $fields) {
+    $value = $json.$field
+    if ($null -eq $value) { "" } else { [string]$value }
+  }
+  return ($parts -join "|")
+}
+
+function Update-StatsTimerInterval {
+  if ($null -eq $script:StatsTimer) { return }
+  $next = [double]$script:RefreshMs
+  if ($script:IsIdle) { $next = [double]$script:IdleProbeMs }
+  if ([Math]::Abs($script:StatsTimer.Interval.TotalMilliseconds - $next) -gt 0.5) {
+    $script:StatsTimer.Interval = [TimeSpan]::FromMilliseconds($next)
+  }
+}
+
 function Refresh-Stats {
   try {
+    if ($script:QoderHwnd -eq [IntPtr]::Zero) { return }
+    if ([QtsNative]::IsIconic($script:QoderHwnd) -or -not [QtsNative]::IsWindowVisible($script:QoderHwnd)) {
+      Hide-Overlay
+      $script:IsIdle = $false
+      Update-StatsTimerInterval
+      return
+    }
+    # 其他应用在前台时不发起 HTTP 请求；回到前台时由 Update-Position 立即拉取一次
+    if ([QtsNative]::GetForegroundWindow() -ne $script:QoderHwnd) {
+      Hide-Tooltip
+      return
+    }
     $title = $null
     try { $title = Get-DisplayedSessionTitle } catch { $title = $null }
-    if ($title -ne $script:DisplayedTitle) {
+    $titleChanged = ($title -ne $script:DisplayedTitle)
+    if ($titleChanged) {
       $script:DisplayedTitle = $title
+      $script:LastTitleMatched = $null
+      $script:LastUnmatchedFetchAt = [DateTime]::MinValue
       Write-Dbg ("displayed session title=" + $(if ($title) { $title } else { "<none>" }))
     }
+    # 初始主界面（无会话标题）：不发起无意义请求，出现标题后立即拉取一次
+    if (-not $title) {
+      $script:TitleMatched = $false
+      $script:IsIdle = $false
+      Update-StatsTimerInterval
+      Hide-Overlay
+      return
+    }
+    $now = [DateTime]::UtcNow
+    # 非会话页面（上次标题未匹配到本地会话）：保持低频探活，不按 3 秒重复请求
+    if ($script:LastTitleMatched -eq $false -and -not $titleChanged) {
+      if (($now - $script:LastUnmatchedFetchAt).TotalMilliseconds -lt $script:IdleProbeMs) {
+        $script:IsIdle = $true
+        Update-StatsTimerInterval
+        Hide-Overlay
+        return
+      }
+    }
     $url = $script:StatsUrl
-    if ($title) { $url = $script:StatsUrl + "?title=" + [System.Uri]::EscapeDataString($title) }
+    $url += "?title=" + [System.Uri]::EscapeDataString($title)
     $wc = [System.Net.WebClient]::new()
     $wc.Proxy = $null
     $wc.Encoding = [System.Text.Encoding]::UTF8
     $json = $wc.DownloadString($url) | ConvertFrom-Json
     $wc.Dispose()
+    $script:LastUnmatchedFetchAt = $now
     $serverTitle = if ($json.title) { ([string]$json.title).Trim() } else { "" }
-    $script:TitleMatched = [bool]($title -and $serverTitle -and $title.Trim() -eq $serverTitle)
+    $matched = [bool]($title -and $serverTitle -and $title.Trim() -eq $serverTitle)
+    $script:TitleMatched = $matched
+    $script:LastTitleMatched = $matched
     $script:FailCount = 0
-    Apply-Stats $json
-    Update-Position
+    if (-not $matched) {
+      $script:IsIdle = $true
+      Update-StatsTimerInterval
+      Hide-Overlay
+      return
+    }
+
+    $sessionId = [string]$json.sessionId
+    $sig = Get-StatsSignature $json
+    $activityMs = 0.0
+    try { if ($null -ne $json.activityAtMs) { $activityMs = [double]$json.activityAtMs } } catch { }
+    $sessionChanged = ($sessionId -ne $script:LastSessionId)
+    if ($sessionChanged) {
+      # 切换到新的任务/会话：仅以本次快照重置基线；若该会话早已静默则直接保持空闲，不做 3 秒连刷
+      $script:LastSessionId = $sessionId
+      $script:LastStatsSig = $sig
+      if ($activityMs -gt 0) {
+        $activityAt = [DateTimeOffset]::FromUnixTimeMilliseconds([long]$activityMs).UtcDateTime
+        if ($activityAt -gt $now) { $activityAt = $now }
+        $script:LastChangeAt = $activityAt
+      } else {
+        $script:LastChangeAt = $now
+      }
+      $script:IsIdle = (($now - $script:LastChangeAt).TotalMilliseconds -ge $script:IdleMs)
+      if ($script:IsIdle) { Write-Dbg "idle: single snapshot for session $sessionId, live refresh paused (probe ${script:IdleProbeMs}ms)" }
+    } elseif ($sig -ne $script:LastStatsSig) {
+      $wasIdle = $script:IsIdle
+      $script:LastStatsSig = $sig
+      $script:LastChangeAt = $now
+      $script:IsIdle = $false
+      if ($wasIdle) { Write-Dbg "activity resumed: live refresh at ${script:RefreshMs}ms" }
+    } elseif (-not $script:IsIdle -and (($now - $script:LastChangeAt).TotalMilliseconds -ge $script:IdleMs)) {
+      $script:IsIdle = $true
+      Write-Dbg "idle: no data change for ${script:IdleMs}ms, live refresh paused (probe ${script:IdleProbeMs}ms)"
+    }
+    Update-StatsTimerInterval
+
+    # 数据未变化时不重复重绘界面（仅在快照、语言、主题或标题匹配状态变化时更新）
+    $uiKey = "$sig|$($json.language)|$($json.appearance)|$serverTitle|$matched"
+    if ($uiKey -ne $script:LastUiKey -or -not $script:HasStats) {
+      $script:LastUiKey = $uiKey
+      Apply-Stats $json
+      Update-Position
+    }
   } catch {
     $script:FailCount++
+    $script:IsIdle = $false
+    Update-StatsTimerInterval
     if ($script:FailCount -eq 1 -or $script:FailCount -eq 3) { Write-Dbg "refresh failed ($($script:FailCount)): $($_.Exception.Message)" }
     if ($script:FailCount -ge 2) { Hide-Overlay }
     if ($script:FailCount -ge 3) { Stop-Overlay }
@@ -700,6 +839,31 @@ function Update-Position {
     return
   }
   $script:LastQoderSeen = [DateTime]::Now
+  $fgNow = [QtsNative]::GetForegroundWindow()
+  $isForeground = ($fgNow -eq $script:QoderHwnd)
+  if ($isForeground -and -not $script:WasForeground) {
+    # 回到 Qoder 前台：立即拉取一次（静默会话仅更新这一份快照后继续低频探活）
+    $script:WasForeground = $true
+    Refresh-Stats
+    return
+  }
+  $script:WasForeground = $isForeground
+  # 静默期间仍约每秒轻量读取页头标题：切换到其他任务/会话后立即拉取一次对应数据
+  if ($script:IsIdle -and [DateTime]::UtcNow -ge $script:LastTitleWatch.AddMilliseconds(1000) -and $isForeground) {
+    $script:LastTitleWatch = [DateTime]::UtcNow
+    $liveTitle = $null
+    try { $liveTitle = Get-DisplayedSessionTitle } catch { $liveTitle = $null }
+    if ($liveTitle -ne $script:DisplayedTitle) {
+      $script:DisplayedTitle = $liveTitle
+      $script:LastTitleMatched = $null
+      $script:LastUnmatchedFetchAt = [DateTime]::MinValue
+      $script:IsIdle = $false
+      Update-StatsTimerInterval
+      Write-Dbg ("task switch detected while idle: " + $(if ($liveTitle) { $liveTitle } else { "<none>" }))
+      Refresh-Stats
+      return
+    }
+  }
   if ($script:FailCount -ge 2) { return }
   if ($script:OverlayHwnd -eq [IntPtr]::Zero) { return }
   $qr = [QtsNative+RECT]::new()
@@ -861,14 +1025,17 @@ $win.Add_SourceInitialized({
 
     $script:QoderHwnd = [QtsNative]::FindQoderWindow()
     Write-Dbg "initial qoder hwnd=$($script:QoderHwnd)"
-    if ($script:QoderHwnd -ne [IntPtr]::Zero) { $helper.Owner = $script:QoderHwnd }
+    if ($script:QoderHwnd -ne [IntPtr]::Zero) {
+      $helper.Owner = $script:QoderHwnd
+      $script:WasForeground = ([QtsNative]::GetForegroundWindow() -eq $script:QoderHwnd)
+    }
     Apply-Appearance "dark" 0.0
 
     $script:TrackTimer.Interval = [TimeSpan]::FromMilliseconds(200)
     $script:TrackTimer.Add_Tick({ Update-Position })
     $script:TrackTimer.Start()
 
-    $script:StatsTimer.Interval = [TimeSpan]::FromMilliseconds(5000)
+    $script:StatsTimer.Interval = [TimeSpan]::FromMilliseconds($script:RefreshMs)
     $script:StatsTimer.Add_Tick({ Refresh-Stats })
     $script:StatsTimer.Start()
 

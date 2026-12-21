@@ -2,7 +2,10 @@
 //
 // Sources (never written to):
 //   ~/.qoder-cn/projects/<slug>/<sessionId>.jsonl  turns, steps, timing, local token estimates
-//   %APPDATA%/com.qodercn.app.stable/main.sqlite    real per-turn token totals, context usage, titles
+//   app database main.sqlite: real per-turn token totals, context usage, titles
+//     Windows: %APPDATA%/com.qodercn.app.stable/main.sqlite
+//     macOS:   ~/Library/Application Support/com.qodercn.app.stable/main.sqlite
+//     Linux:   $XDG_CONFIG_HOME or ~/.config/com.qodercn.app.stable/main.sqlite
 //
 // Completed turns prefer the app database's real turn_total_tokens. The turn
 // in progress is estimated from the transcript and scaled toward the real
@@ -28,7 +31,7 @@ function appDataDir() {
   if (process.platform === "darwin") {
     return path.join(os.homedir(), "Library", "Application Support", APP_ID);
   }
-  return path.join(os.homedir(), ".config", APP_ID);
+  return path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), ".config"), APP_ID);
 }
 
 export function estimateTokens(text) {
@@ -597,12 +600,23 @@ export function detectInterfaceLanguage() {
   return lang;
 }
 
+function toEpochMs(value) {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "string" && value.trim()) {
+    const numeric = Number(value);
+    if (Number.isFinite(numeric)) return numeric;
+    const parsed = Date.parse(value);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return 0;
+}
+
 export async function getSessionStats(requestedSessionId) {
   const language = detectInterfaceLanguage();
   const found = findSessionFile(requestedSessionId || null);
   const sessionId = found?.sessionId || requestedSessionId || null;
   if (!sessionId) {
-    return { ...buildSessionStats(null, emptyParse(), emptyAppDb()), cached: false, language };
+    return { ...buildSessionStats(null, emptyParse(), emptyAppDb()), cached: false, language, activityAtMs: 0, lastActivityAt: null };
   }
   let fileStat = null;
   if (found?.file) {
@@ -612,6 +626,7 @@ export async function getSessionStats(requestedSessionId) {
       fileStat = null;
     }
   }
+  let activityAtMs = fileStat ? fileStat.mtimeMs : 0;
   const db = await openAppDb();
   try {
     let appearance = "dark";
@@ -631,6 +646,10 @@ export async function getSessionStats(requestedSessionId) {
         } catch {
           compactionKey = "0";
         }
+        if (session) {
+          const updatedMs = toEpochMs(session.updated_at);
+          if (updatedMs > activityAtMs) activityAtMs = updatedMs;
+        }
         metaKey = session
           ? `${session.title || ""}|${session.model || ""}|${session.updated_at || ""}|${snapshotJson}|${compactionKey}`
           : `nosession|${snapshotJson}|${compactionKey}`;
@@ -638,17 +657,21 @@ export async function getSessionStats(requestedSessionId) {
         metaKey = "dberr";
       }
     }
+    const activityFields = {
+      activityAtMs: activityAtMs > 0 ? Math.round(activityAtMs) : 0,
+      lastActivityAt: activityAtMs > 0 ? new Date(activityAtMs).toISOString() : null,
+    };
     const fileKey = fileStat ? `${fileStat.size}|${fileStat.mtimeMs}` : "nofile";
     const fingerprint = `${fileKey}|${appearance}|${metaKey}`;
     const cachedEntry = sessionStatsCache.get(sessionId);
     if (cachedEntry && cachedEntry.fingerprint === fingerprint) {
-      return { ...cachedEntry.stats, cached: true, language };
+      return { ...cachedEntry.stats, ...activityFields, cached: true, language };
     }
     const parsed = found?.file ? parseTranscriptFile(found.file) : null;
     const transcript = parsed || emptyParse();
     const dbData = db ? readAppDbFrom(db, sessionId) : emptyAppDb();
     dbData.appearance = appearance;
-    const stats = { ...buildSessionStats(sessionId, transcript, dbData), cached: false };
+    const stats = { ...buildSessionStats(sessionId, transcript, dbData), ...activityFields, cached: false };
     sessionStatsCache.set(sessionId, { fingerprint, stats });
     if (sessionStatsCache.size > SESSION_STATS_CACHE_MAX) {
       const oldest = sessionStatsCache.keys().next().value;

@@ -53,6 +53,7 @@ let pollTimer = null;
 let pollBusy = false;
 let lastHeight = 0;
 let lastListPayload = null;
+let lastListSignature = null;
 let lastSingleStats = null;
 const openProjects = new Set();
 const openSessions = new Set();
@@ -473,10 +474,17 @@ function renderSessions(payload) {
   const sessions = (Array.isArray(payload.sessions) ? payload.sessions : []).filter((item) => item && typeof item === "object");
   const generated = formatDateTime(payload.generatedAt);
   els.panelUpdated.textContent = generated ? `${T("更新于", "Updated")} ${generated}` : "";
-  lastListPayload = {
+  const nextPayload = {
     sessions,
     currentSessionId: typeof payload.currentSessionId === "string" ? payload.currentSessionId : null,
   };
+  const signature = JSON.stringify(nextPayload);
+  lastListPayload = nextPayload;
+  if (signature === lastListSignature) {
+    // 列表数据未变化：只更新时间戳，不重建 DOM，也不重复请求已展开项目的合计
+    return;
+  }
+  lastListSignature = signature;
   renderList();
   for (const key of openProjects) void loadProjectDetail(key, true);
 }
@@ -671,7 +679,7 @@ if (window.parent === window) {
 } else {
   request("ui/initialize", {
     protocolVersion: "2026-01-26",
-    appInfo: { name: "qoder-token-status", version: "0.5.6" },
+    appInfo: { name: "qoder-token-status", version: "0.6.0" },
     appCapabilities: { availableDisplayModes: ["inline", "fullscreen"] },
   })
     .then((result) => {

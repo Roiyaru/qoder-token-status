@@ -1,6 +1,6 @@
 {
   "name": "qoder-token-status",
-  "version": "0.5.6",
+  "version": "0.6.0",
   "private": true,
   "type": "module",
   "engines": {
@@ -8,7 +8,7 @@
   },
   "scripts": {
     "start": "node server/index.mjs",
-    "check": "node --check server/index.mjs && node --check server/stats.mjs && node --check app/status.js && node --check scripts/smoke.mjs",
+    "check": "node --check server/index.mjs && node --check server/stats.mjs && node --check server/overlay.mjs && node --check server/adapters.mjs && node --check server/refresh-policy.mjs && node --check app/status.js && node --check scripts/smoke.mjs && node --check overlay/overlay.macos.js",
     "smoke": "node scripts/smoke.mjs"
   }
 }

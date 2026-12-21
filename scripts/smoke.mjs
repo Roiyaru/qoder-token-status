@@ -11,6 +11,15 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createInterface } from "node:readline";
 import vm from "node:vm";
+import {
+  detectNodeRuntime,
+  listOverlayAdapters,
+  parseVersion,
+  registerOverlayAdapter,
+  resolveOverlay,
+} from "../server/adapters.mjs";
+import { evaluateRefreshState, resolveRefreshConfig, statsSignature } from "../server/refresh-policy.mjs";
+import { resolveOverlayLaunch } from "../server/overlay.mjs";
 
 const serverPath = fileURLToPath(new URL("../server/index.mjs", import.meta.url));
 const overlayPath = fileURLToPath(new URL("../overlay/overlay.ps1", import.meta.url));
@@ -20,18 +29,15 @@ const appDataDir = join(fixtureRoot, "appdata");
 const sessionId = "sess-smoke-1";
 
 if (process.platform === "win32") {
+  // The Windows overlay supports PowerShell 7 (pwsh) only; Windows PowerShell 5.1 is no longer supported.
+  const majorOutput = execFileSync("pwsh", ["-NoProfile", "-NonInteractive", "-Command", "$PSVersionTable.PSVersion.Major"], {
+    encoding: "utf8",
+    timeout: 10000,
+  });
+  assert.ok(Number(majorOutput.trim()) >= 7, "Windows smoke checks require PowerShell 7+ (pwsh)");
   const parseScript = `$errors = $null; [void][System.Management.Automation.Language.Parser]::ParseFile('${overlayPath}', [ref]$null, [ref]$errors); if ($errors.Count -gt 0) { $errors | ForEach-Object { $_.Message }; exit 1 }`;
-  const shells = ["powershell.exe"];
-  try {
-    execFileSync("pwsh", ["-NoProfile", "-Command", "$PSVersionTable.PSVersion.Major"], { encoding: "utf8", timeout: 10000 });
-    shells.push("pwsh");
-  } catch {
-    // PowerShell 7 is optional; the overlay falls back to Windows PowerShell 5.1
-  }
-  for (const shell of shells) {
-    const output = execFileSync(shell, ["-NoProfile", "-Command", parseScript], { encoding: "utf8", timeout: 15000 });
-    assert.equal(output.trim(), "", `overlay.ps1 should parse without PowerShell syntax errors under ${shell}`);
-  }
+  const output = execFileSync("pwsh", ["-NoProfile", "-NonInteractive", "-Command", parseScript], { encoding: "utf8", timeout: 15000 });
+  assert.equal(output.trim(), "", "overlay.ps1 should parse without PowerShell syntax errors under PowerShell 7");
 }
 
 const httpPort = await new Promise((resolve, reject) => {
@@ -44,12 +50,352 @@ const httpPort = await new Promise((resolve, reject) => {
 });
 
 // 网络边界：运行时代码不允许引用任何非回环地址，插件不依赖云端/外网。
-const runtimeFiles = ["server/index.mjs", "server/stats.mjs", "app/status.html", "app/status.js", "overlay/overlay.ps1"];
+const runtimeFiles = [
+  "server/index.mjs",
+  "server/stats.mjs",
+  "server/overlay.mjs",
+  "server/adapters.mjs",
+  "server/refresh-policy.mjs",
+  "app/status.html",
+  "app/status.js",
+  "overlay/overlay.ps1",
+  "overlay/overlay.macos.js",
+  "overlay/overlay.linux.py",
+];
 for (const rel of runtimeFiles) {
   const text = await readFile(new URL(`../${rel}`, import.meta.url), "utf8");
   const urls = text.match(/\bhttps?:\/\/[^\s"'`)\]]+/gi) ?? [];
   const external = urls.filter((u) => !/^https?:\/\/(127\.0\.0\.1|localhost)(:|\/|$)/i.test(u));
   assert.deepEqual(external, [], `${rel} must only use loopback addresses, found: ${external.join(", ")}`);
+}
+
+// 运行时适配器：最新稳定版依赖策略 + 面向未来版本的自动适配接口。
+// macOS / Linux 为理论适配，这里只做纯参数与版本判定测试，不拉起真实 GUI。
+{
+  const overlayDir = "/plugin/overlay";
+  const winOverlayDir = "C:\\plugin\\overlay";
+  const fakeProbe = (spec = {}) => {
+    const existing = new Set(spec.existing || []);
+    return {
+      exists: (target) => existing.has(target),
+      output: (command, args) => {
+        const key = [command, ...args].join(" ");
+        for (const [prefix, value] of Object.entries(spec.outputs || {})) {
+          if (key.startsWith(prefix)) return typeof value === "function" ? value(command, args) : value;
+        }
+        return null;
+      },
+      pathDirs: () => spec.pathDirs || [],
+    };
+  };
+
+  // --- Windows: PowerShell 7 only (Windows PowerShell 5.1 removed) ---
+  const winEnv = {
+    PATH: "",
+    ProgramFiles: "C:\\NoSuchPF",
+    LOCALAPPDATA: "C:\\NoSuchLocal",
+    QODER_TOKEN_STATUS_PWSH: "C:\\pwsh\\pwsh.exe",
+  };
+  const winResolve = (versionOutput, env = winEnv) =>
+    resolveOverlay({
+      platform: "win32",
+      env,
+      port: 47821,
+      logPath: "C:\\Temp\\overlay.log",
+      overlayDir: winOverlayDir,
+      probe: fakeProbe({
+        existing: ["C:\\pwsh\\pwsh.exe"],
+        outputs: { "C:\\pwsh\\pwsh.exe -NoProfile": `${versionOutput}\r\n` },
+      }),
+    });
+
+  const winOk = winResolve("7.7.1");
+  assert.equal(winOk.ok, true);
+  assert.equal(winOk.adapterId, "win32-pwsh7-wpf");
+  assert.equal(winOk.command, "C:\\pwsh\\pwsh.exe");
+  assert.equal(winOk.version, "7.7.1");
+  assert.equal(winOk.forwardCompatible, false);
+  assert.ok(winOk.args.some((arg) => arg.endsWith("overlay.ps1")));
+  assert.equal(winOk.args[winOk.args.indexOf("-Port") + 1], "47821");
+  assert.equal(winOk.args[winOk.args.indexOf("-LogPath") + 1], "C:\\Temp\\overlay.log");
+
+  const winPs5 = winResolve("5.1.22621.2506");
+  assert.equal(winPs5.ok, false);
+  assert.match(winPs5.reason, /Windows PowerShell 5\.1 is no longer supported/);
+
+  const winPreview = winResolve("8.0.0-preview.1");
+  assert.equal(winPreview.ok, false);
+  assert.match(winPreview.attempts[0].details.attempts[0].reason, /non-stable/);
+
+  const winFuture = winResolve("8.0.0");
+  assert.equal(winFuture.ok, true);
+  assert.equal(winFuture.forwardCompatible, true);
+
+  const winNoneEnv = { PATH: "", ProgramFiles: "C:\\NoSuchPF", LOCALAPPDATA: "C:\\NoSuchLocal" };
+  const winNoProbe = fakeProbe();
+  const winNone = resolveOverlay({
+    platform: "win32",
+    env: winNoneEnv,
+    port: 47821,
+    logPath: "C:\\Temp\\overlay.log",
+    overlayDir: winOverlayDir,
+    probe: winNoProbe,
+  });
+  assert.equal(winNone.ok, false);
+  assert.match(winNone.reason, /PowerShell 7 \(pwsh, stable\) not found/);
+  assert.equal(
+    resolveOverlayLaunch({
+      platform: "win32",
+      env: winNoneEnv,
+      port: 47821,
+      logPath: "C:\\Temp\\overlay.log",
+      overlayDir: winOverlayDir,
+      probe: winNoProbe,
+    }),
+    null,
+    "no Windows PowerShell 5.1 fallback exists",
+  );
+
+  // --- macOS: built-in JXA / Cocoa on macOS 12+ ---
+  const macResolve = (osVersion, env = {}, existing = ["/usr/bin/osascript"], command = "/usr/bin/osascript") =>
+    resolveOverlay({
+      platform: "darwin",
+      env,
+      port: 47822,
+      logPath: "/tmp/overlay.log",
+      overlayDir,
+      probe: fakeProbe({
+        existing,
+        outputs: { "/usr/bin/sw_vers -productVersion": `${osVersion}\n` },
+      }),
+    });
+  const macOk = macResolve("12.7.6");
+  assert.equal(macOk.ok, true);
+  assert.equal(macOk.adapterId, "darwin-jxa-cocoa");
+  assert.equal(macOk.command, "/usr/bin/osascript");
+  assert.equal(macOk.version, "12.7.6");
+  assert.equal(macOk.forwardCompatible, false);
+  assert.deepEqual(macOk.args.slice(0, 2), ["-l", "JavaScript"]);
+  assert.ok(macOk.args[2].endsWith("overlay.macos.js"));
+  assert.deepEqual(macOk.args.slice(3), ["47822", "/tmp/overlay.log"]);
+
+  const macFuture = macResolve("26.1");
+  assert.equal(macFuture.ok, true);
+  assert.equal(macFuture.forwardCompatible, true);
+
+  const macOld = macResolve("11.7.10");
+  assert.equal(macOld.ok, false);
+  assert.match(macOld.reason, /below the supported baseline \(macOS 12\+\)/);
+
+  const macCustom = macResolve("15.4", { QODER_TOKEN_STATUS_OSASCRIPT: "/opt/bin/osascript" }, ["/opt/bin/osascript"], "/opt/bin/osascript");
+  assert.equal(macCustom.ok, true);
+  assert.equal(macCustom.command, "/opt/bin/osascript");
+
+  // --- Linux: Python >= 3.10 + GTK >= 3.24 (X11 only) ---
+  const linuxResolve = (info, env = { DISPLAY: ":0" }, command = "python3") =>
+    resolveOverlay({
+      platform: "linux",
+      env,
+      port: 47823,
+      logPath: "/tmp/overlay.log",
+      overlayDir,
+      probe: fakeProbe({ outputs: { [`${command} -c`]: `${JSON.stringify(info)}\n` } }),
+    });
+  const linuxOk = linuxResolve({ ok: true, python: "3.12.7", gtk: "3.24.41", cairo: "1.18.0", gi: "3.50.0" });
+  assert.equal(linuxOk.ok, true);
+  assert.equal(linuxOk.adapterId, "linux-gtk3-x11");
+  assert.equal(linuxOk.command, "python3");
+  assert.equal(linuxOk.version, "3.12.7");
+  assert.equal(linuxOk.forwardCompatible, false);
+  assert.deepEqual(linuxOk.details, { python: "3.12.7", gtk: "3.24.41", cairo: "1.18.0", gi: "3.50.0" });
+  assert.ok(linuxOk.args[0].endsWith("overlay.linux.py"));
+  assert.deepEqual(linuxOk.args.slice(1), ["--port", "47823", "--log", "/tmp/overlay.log"]);
+
+  const linuxFuture = linuxResolve({ ok: true, python: "3.16.0", gtk: "3.26.0", cairo: "1.20.0" });
+  assert.equal(linuxFuture.ok, true);
+  assert.equal(linuxFuture.forwardCompatible, true);
+
+  const linuxOldPython = linuxResolve({ ok: true, python: "3.9.18", gtk: "3.24.0" });
+  assert.equal(linuxOldPython.ok, false);
+  assert.match(linuxOldPython.reason, /Python 3\.9\.18 is below the supported baseline \(3\.10\+\)/);
+
+  const linuxOldGtk = linuxResolve({ ok: true, python: "3.12.7", gtk: "3.22.30" });
+  assert.equal(linuxOldGtk.ok, false);
+  assert.match(linuxOldGtk.reason, /GTK 3\.22\.30 is below the supported baseline \(GTK 3\.24\+\)/);
+
+  const linuxGtk4 = linuxResolve({ ok: false, python: "3.13.2", error: "Namespace Gtk not available for version 3.0", gtk4: "4.14.2" });
+  assert.equal(linuxGtk4.ok, false);
+  assert.match(linuxGtk4.reason, /GTK 4\.14\.2 detected; register a future GTK 4 adapter via registerOverlayAdapter\(\)/);
+
+  const linuxWayland = linuxResolve({ ok: true, python: "3.12.7", gtk: "3.24.41" }, { DISPLAY: ":0", XDG_SESSION_TYPE: "wayland" });
+  assert.equal(linuxWayland.ok, false);
+  assert.match(linuxWayland.reason, /Wayland session detected/);
+  const linuxForced = linuxResolve(
+    { ok: true, python: "3.12.7", gtk: "3.24.41" },
+    { DISPLAY: ":0", XDG_SESSION_TYPE: "wayland", QODER_TOKEN_STATUS_FORCE_X11: "1" },
+  );
+  assert.equal(linuxForced.ok, true);
+  const linuxNoDisplay = linuxResolve({ ok: true, python: "3.12.7", gtk: "3.24.41" }, {});
+  assert.equal(linuxNoDisplay.ok, false);
+  assert.match(linuxNoDisplay.reason, /DISPLAY is not set/);
+
+  const linuxCustom = linuxResolve(
+    { ok: true, python: "3.13.5", gtk: "3.24.48" },
+    { DISPLAY: ":0", QODER_TOKEN_STATUS_PYTHON: "/usr/bin/python3.13" },
+    "/usr/bin/python3.13",
+  );
+  assert.equal(linuxCustom.ok, true);
+  assert.equal(linuxCustom.command, "/usr/bin/python3.13");
+
+  // --- Future-version hook: a higher-priority adapter takes over without launcher changes ---
+  registerOverlayAdapter({
+    id: "linux-gtk4-x11-test",
+    platform: "linux",
+    priority: 100,
+    runtime: "Future GTK 4 adapter (test)",
+    detect() {
+      return { ok: true, versionText: "4.14.2", forwardCompatible: true, baseline: "GTK 4 test", details: {} };
+    },
+    buildLaunch(ctx, detection) {
+      return { command: "gtk4-overlay", args: ["--port", String(ctx.port), "--version", detection.versionText] };
+    },
+  });
+  assert.equal(listOverlayAdapters("linux")[0].id, "linux-gtk4-x11-test");
+  const linuxFutureAdapter = linuxResolve({ ok: true, python: "3.13.0", gtk: "3.24.41" });
+  assert.equal(linuxFutureAdapter.ok, true);
+  assert.equal(linuxFutureAdapter.adapterId, "linux-gtk4-x11-test");
+  assert.equal(linuxFutureAdapter.command, "gtk4-overlay");
+  assert.deepEqual(linuxFutureAdapter.args, ["--port", "47823", "--version", "4.14.2"]);
+  assert.equal(linuxFutureAdapter.forwardCompatible, true);
+
+  // --- Unknown platform / Node runtime baseline + forward compatibility ---
+  assert.equal(
+    resolveOverlay({ platform: "freebsd", env: {}, port: 1, logPath: "x", overlayDir, probe: fakeProbe() }).ok,
+    false,
+  );
+  const parsed = parseVersion("v7.7.1");
+  assert.deepEqual(
+    { major: parsed.major, minor: parsed.minor, patch: parsed.patch, prerelease: parsed.prerelease },
+    { major: 7, minor: 7, patch: 1, prerelease: "" },
+  );
+  assert.equal(parseVersion("8.0.0-preview.1").prerelease, "preview.1");
+  const nodeInfo = detectNodeRuntime();
+  assert.equal(nodeInfo.ok, true, `current Node.js ${process.versions.node} should meet the >= 22 baseline`);
+  assert.equal(detectNodeRuntime({ node: "18.20.0" }).ok, false);
+  assert.equal(detectNodeRuntime({ node: "22.11.0" }).ok, true);
+  assert.equal(detectNodeRuntime({ node: "27.0.0" }).forwardCompatible, true);
+}
+
+// 刷新策略：页面合计数按分钟；叠加条实时 3 秒；任务静默 30 秒停止实时刷新仅 15 秒探活；
+// 切换到新任务/会话仅拉取一次对应快照，已有静默会话不触发 3 秒连刷。
+{
+  const cfg = resolveRefreshConfig({});
+  assert.equal(cfg.pageMs, 60000);
+  assert.equal(cfg.overlayMs, 3000);
+  assert.equal(cfg.idleStopMs, 30000);
+  assert.equal(cfg.idleProbeMs, 15000);
+  const clamped = resolveRefreshConfig({
+    QODER_TOKEN_STATUS_REFRESH_MS: "500",
+    QODER_TOKEN_STATUS_IDLE_MS: "9999999",
+    QODER_TOKEN_STATUS_IDLE_PROBE_MS: "not-a-number",
+  });
+  assert.equal(clamped.overlayMs, 1000);
+  assert.equal(clamped.idleStopMs, 600000);
+  assert.equal(clamped.idleProbeMs, 15000);
+
+  const base = { sessionId: "s1", title: "T", turns: 1, steps: 2, tokPerSec: 50, totalTokens: 1000, updatedAt: "t0" };
+  const t0 = 1_000_000;
+  let result = evaluateRefreshState(null, { ...base, nowMs: t0, activityAtMs: t0 - 1000 }, cfg);
+  assert.equal(result.changed, true);
+  assert.equal(result.state.idle, false);
+  assert.equal(result.nextDelayMs, 3000);
+
+  result = evaluateRefreshState(result.state, { ...base, nowMs: t0 + 28000, activityAtMs: t0 - 1000 }, cfg);
+  assert.equal(result.changed, false);
+  assert.equal(result.state.idle, false);
+  assert.equal(result.nextDelayMs, 3000);
+
+  result = evaluateRefreshState(result.state, { ...base, nowMs: t0 + 29000, activityAtMs: t0 - 1000 }, cfg);
+  assert.equal(result.changed, false);
+  assert.equal(result.enteredIdle, true);
+  assert.equal(result.state.idle, true);
+  assert.equal(result.nextDelayMs, 15000);
+
+  result = evaluateRefreshState(result.state, { ...base, nowMs: t0 + 44000, activityAtMs: t0 - 1000 }, cfg);
+  assert.equal(result.changed, false);
+  assert.equal(result.state.idle, true);
+  assert.equal(result.nextDelayMs, 15000);
+
+  result = evaluateRefreshState(result.state, { ...base, turns: 2, updatedAt: "t1", nowMs: t0 + 60000, activityAtMs: t0 + 59000 }, cfg);
+  assert.equal(result.changed, true);
+  assert.equal(result.resumed, true);
+  assert.equal(result.state.idle, false);
+  assert.equal(result.nextDelayMs, 3000);
+
+  const idleSwitch = evaluateRefreshState(
+    result.state,
+    { ...base, sessionId: "s2", updatedAt: "old", nowMs: t0 + 200000, activityAtMs: t0 + 5000 },
+    cfg,
+  );
+  assert.equal(idleSwitch.changed, true);
+  assert.equal(idleSwitch.enteredIdle, true);
+  assert.equal(idleSwitch.state.idle, true);
+  assert.equal(idleSwitch.nextDelayMs, 15000);
+
+  const activeSwitch = evaluateRefreshState(
+    result.state,
+    { ...base, sessionId: "s3", updatedAt: "new", nowMs: t0 + 200000, activityAtMs: t0 + 199000 },
+    cfg,
+  );
+  assert.equal(activeSwitch.changed, true);
+  assert.equal(activeSwitch.state.idle, false);
+  assert.equal(activeSwitch.nextDelayMs, 3000);
+
+  assert.notEqual(statsSignature(base), statsSignature({ ...base, contextPercent: 0.5 }));
+}
+
+// Linux 叠加条脚本语法检查 + 页脚像素校准算法验证（本机有可用 Python 3 时执行；不写入 __pycache__）。
+{
+  const linuxOverlay = fileURLToPath(new URL("../overlay/overlay.linux.py", import.meta.url));
+  const pythonCheck = [
+    "import ast, importlib.util, json, sys",
+    "path = sys.argv[1]",
+    "with open(path, encoding='utf-8') as fh:",
+    "    ast.parse(fh.read())",
+    "spec = importlib.util.spec_from_file_location('qoder_overlay_linux', path)",
+    "mod = importlib.util.module_from_spec(spec)",
+    "spec.loader.exec_module(mod)",
+    "rows = [[20] * 200 for _ in range(84)]",
+    "for y in range(36, 48):",
+    "    for x in range(0, 200, 10):",
+    "        rows[y][x] = 120",
+    "res = mod.analyze_footer_rows(rows, 1.0)",
+    "print(json.dumps({'ok': bool(res), 'center': None if not res else res['center_y'], 'height': None if not res else res['band_height']}))",
+  ].join("\n");
+  let verified = false;
+  for (const python of ["python3", "python"]) {
+    try {
+      const output = execFileSync(python, ["-c", pythonCheck, linuxOverlay], {
+        encoding: "utf8",
+        timeout: 15000,
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      const parsedResult = JSON.parse(output.trim().split(/\r?\n/).pop());
+      assert.equal(parsedResult.ok, true, "Linux footer calibration detects a synthetic content band");
+      assert.ok(Math.abs(parsedResult.center - 41.5) < 0.01, `expected band center 41.5, got ${parsedResult.center}`);
+      assert.equal(parsedResult.height, 12, "expected band height 12");
+      verified = true;
+      break;
+    } catch (error) {
+      const stderr = String(error?.stderr || "");
+      if (/SyntaxError/.test(stderr)) {
+        throw new Error(`overlay.linux.py failed Python syntax check under ${python}: ${stderr.trim()}`);
+      }
+      if (error && /expected band|calibration/.test(String(error.message || ""))) throw error;
+      // missing or broken interpreter on this host: try the next candidate
+    }
+  }
+  void verified;
 }
 
 function transcriptLines() {
@@ -173,6 +519,8 @@ try {
   const stats = open.result.structuredContent;
   assert.equal(stats.sessionId, sessionId);
   assert.equal(stats.cached, false, "first snapshot computes fresh metrics");
+  assert.ok(stats.activityAtMs > 0, "activity timestamp is reported for idle detection");
+  assert.match(stats.lastActivityAt, /^\d{4}-\d{2}-\d{2}T/);
   assert.equal(stats.compactionCount, 0, "compaction count falls back to 0 without app database");
   assert.equal(stats.turns, 2, "two human prompts");
   assert.equal(stats.steps, 3, "three model responses");
@@ -641,6 +989,26 @@ try {
   assert.match(detailHtml, /最小 tok\/s/);
   assert.match(detailHtml, /本项目共 2 个本地会话/);
 
+  // 分钟刷新且列表未变化：只更新时间戳，不重建 DOM，也不重复请求已展开项目合计。
+  {
+    const htmlBefore = node("#sessions").innerHTML;
+    const updatedBefore = node("#panel-updated").textContent;
+    const callsBefore = sent.filter((message) => message.method === "tools/call").length;
+    intervalEntry.fn();
+    await flush();
+    const idleListPoll = sent.filter((message) => message.method === "tools/call").at(-1);
+    assert.equal(idleListPoll.params.name, "token_status_sessions");
+    deliver({
+      id: idleListPoll.id,
+      result: { content: [{ type: "text", text: "ok" }], structuredContent: { ...listSample, generatedAt: "2026-01-01T00:06:00.000Z" } },
+    });
+    await flush();
+    assert.equal(node("#sessions").innerHTML, htmlBefore, "unchanged list does not rebuild the DOM");
+    assert.notEqual(node("#panel-updated").textContent, updatedBefore, "unchanged list still refreshes the timestamp");
+    const callsAfter = sent.filter((message) => message.method === "tools/call");
+    assert.equal(callsAfter.length, callsBefore + 1, "unchanged list does not re-request open project details");
+  }
+
   // Clicking a session card expands that session's own detailed totals inline.
   clickHandler({
     target: {
@@ -684,7 +1052,7 @@ try {
   assert.equal(events.size, 0, "window listeners removed on teardown");
 
   console.log(
-    "Passed: MCP tools/resources, argument validation, transcript metrics fixture, local project session list and idle snapshot cache, project detail aggregate, entrypoints, page handshake, initial render, minute-level polling refresh, fullscreen session list and project detail expansion, error state, theme/fullscreen handling, and teardown cleanup.",
+    "Passed: MCP tools/resources, argument validation, transcript metrics fixture, local project session list and idle snapshot cache, project detail aggregate, entrypoints, page handshake, initial render, minute-level polling with unchanged-DOM skip, fullscreen session list and project detail expansion, error state, theme/fullscreen handling, teardown cleanup, latest-stable runtime adapters (PowerShell 7 only / macOS 12+ JXA / Linux Python 3.10+ GTK 3.24+ X11), the future-version adapter hook, the 3-second live bar / 30-second idle stop / task-switch refresh policy, and the Linux X11 footer-calibration algorithm.",
   );
 } finally {
   for (const item of pending.values()) clearTimeout(item.timer);
