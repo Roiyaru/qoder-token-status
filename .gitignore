@@ -5,3 +5,5 @@ Thumbs.db
 __MACOSX/
 *.zip
 !dist/qoder-token-status-*.zip
+
+__pycache__/

@@ -59,9 +59,11 @@ function T([string]$zh, [string]$en) {
 
 # 插件更新/重载时旧的叠加窗可能还在退出过程中（最长约 15 秒检测到服务断开后退出），
 # 新实例最长等待约 30 秒接手单实例互斥量，避免服务重启后叠加条丢失。
+# 单实例互斥：正常退出时释放。等待时间缩短到约 4 秒，旧实例在服务失联后约 3 秒内退出自身；
+# 避免多个实例长时间排队（旧行为每次等待 30 秒并反复重启）。
 $mutex = New-Object System.Threading.Mutex($false, "Local\QoderTokenStatusOverlay_v1")
 $acquired = $false
-for ($i = 0; $i -lt 120 -and -not $acquired; $i++) {
+for ($i = 0; $i -lt 16 -and -not $acquired; $i++) {
   try { $acquired = $mutex.WaitOne(250) } catch [System.Threading.AbandonedMutexException] { $acquired = $true }
 }
 if (-not $acquired) { Write-Dbg "another overlay instance is active; exit"; exit 0 }
@@ -79,12 +81,9 @@ public static class QtsDpi {
 try { [void][QtsDpi]::SetProcessDpiAwarenessContext([IntPtr](-4)) } catch { }
 
 Add-Type -AssemblyName PresentationCore, PresentationFramework, WindowsBase, System.Drawing
-# UI Automation：读取主窗口顶部当前显示的会话标题，用于判断用户正在查看哪个会话（失败时自动退回最近活跃会话）。
-$script:UiaEnabled = $false
-try {
-  Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
-  $script:UiaEnabled = $true
-} catch { }
+# 说明：不再使用跨进程 UI Automation 读取会话标题。跨进程 UIA 调用会阻塞
+# Qoder 主窗口消息泵（曾造成主进程事件循环 60+ 秒卡死），改为直接向本地
+# 状态服务请求最近活跃会话，并通过页脚像素校准判断当前是否处于会话页面。
 
 Add-Type @'
 using System;
@@ -265,17 +264,27 @@ $script:FontFactor = 1.0
 $script:CalibNext = [DateTime]::MinValue
 $script:CalibLogs = 0
 $script:CalibPending = $null
-$script:TitleMatched = $false
+$script:FooterDetected = $false
+$script:FetchTask = $null
+$script:FetchCts = $null
+$script:FetchStarted = [DateTime]::UtcNow
+$script:Http = $null
+if (-not $script:Http) {
+  try {
+    $handler = [System.Net.Http.HttpClientHandler]::new()
+    $handler.UseProxy = $false
+    $script:Http = [System.Net.Http.HttpClient]::new($handler)
+  } catch {
+    $script:Http = [System.Net.Http.HttpClient]::new()
+  }
+  $script:Http.Timeout = [TimeSpan]::FromSeconds(5)
+}
 $script:LastGeomKey = ""
-$script:DisplayedTitle = $null
 $script:LastStatsSig = $null
 $script:LastSessionId = $null
 $script:LastChangeAt = [DateTime]::UtcNow
 $script:LastUiKey = $null
 $script:IsIdle = $false
-$script:LastTitleMatched = $null
-$script:LastUnmatchedFetchAt = [DateTime]::MinValue
-$script:LastTitleWatch = [DateTime]::MinValue
 $script:WasForeground = $false
 $script:HoverLogs = 0
 $script:TipCtxDetail = ""
@@ -566,41 +575,6 @@ function Get-SegmentTip([int]$seg) {
   return ""
 }
 
-function Get-DisplayedSessionTitle {
-  if (-not $script:UiaEnabled -or $script:QoderHwnd -eq [IntPtr]::Zero) { return $null }
-  try {
-    $root = [System.Windows.Automation.AutomationElement]::FromHandle($script:QoderHwnd)
-    if ($null -eq $root) { return $null }
-    $qr = [QtsNative+RECT]::new()
-    if (-not [QtsNative]::GetWindowRect($script:QoderHwnd, [ref]$qr)) { return $null }
-    $dpi = [QtsNative]::GetDpiForWindow($script:QoderHwnd)
-    if ($dpi -eq 0) { $dpi = 96 }
-    $scale = [double]$dpi / 96.0
-    $topLimit = $qr.Top + [int](24 * $scale)
-    $bottomLimit = $qr.Top + [int](124 * $scale)
-    $cond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Text)
-    $els = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cond)
-    $fallback = $null
-    foreach ($e in $els) {
-      try {
-        $r = $e.Current.BoundingRectangle
-        if ($r.Height -le 0 -or $r.Width -le 0) { continue }
-        if ($r.Y -lt $topLimit -or $r.Y -gt $bottomLimit) { continue }
-        $name = $e.Current.Name
-        if ([string]::IsNullOrWhiteSpace($name)) { continue }
-        $name = $name.Trim()
-        $cls = [string]$e.Current.ClassName
-        # 聊天页头部的会话标题使用 truncate 样式；优先它，其次取标题带内第一个短文本
-        if ($cls -like '*truncate*') { return $name }
-        if ($fallback -eq $null -and $name.Length -le 120) { $fallback = $name }
-      } catch { }
-    }
-    return $fallback
-  } catch {
-    return $null
-  }
-}
-
 function Get-StatsSignature($json) {
   $fields = @(
     "sessionId", "title", "turns", "steps", "tokPerSec", "totalTokens", "inputTokens", "outputTokens",
@@ -623,8 +597,22 @@ function Update-StatsTimerInterval {
   }
 }
 
+function Handle-StatsFailure([string]$message) {
+  $script:FailCount++
+  $script:IsIdle = $false
+  if ($script:FailCount -eq 1 -or $script:FailCount -eq 3) { Write-Dbg "refresh failed ($($script:FailCount)): $message" }
+  if ($script:FailCount -ge 2) { Hide-Overlay }
+  if ($script:FailCount -ge 3) { Stop-Overlay; return }
+  if ($script:StatsTimer -ne $null) {
+    try { $script:StatsTimer.Interval = [TimeSpan]::FromMilliseconds(1000) } catch { }
+  }
+}
+
+# 异步拉取统计：DispatcherTimer 只发起 HttpClient 任务并轮询完成状态，
+# 不再在 UI 线程同步阻塞下载（旧的 WebClient.DownloadString 已移除）。
 function Refresh-Stats {
   try {
+    if ($script:FetchTask -ne $null) { return }
     if ($script:QoderHwnd -eq [IntPtr]::Zero) { return }
     if ([QtsNative]::IsIconic($script:QoderHwnd) -or -not [QtsNative]::IsWindowVisible($script:QoderHwnd)) {
       Hide-Overlay
@@ -637,47 +625,51 @@ function Refresh-Stats {
       Hide-Tooltip
       return
     }
-    $title = $null
-    try { $title = Get-DisplayedSessionTitle } catch { $title = $null }
-    $titleChanged = ($title -ne $script:DisplayedTitle)
-    if ($titleChanged) {
-      $script:DisplayedTitle = $title
-      $script:LastTitleMatched = $null
-      $script:LastUnmatchedFetchAt = [DateTime]::MinValue
-      Write-Dbg ("displayed session title=" + $(if ($title) { $title } else { "<none>" }))
-    }
-    # 初始主界面（无会话标题）：不发起无意义请求，出现标题后立即拉取一次
-    if (-not $title) {
-      $script:TitleMatched = $false
-      $script:IsIdle = $false
-      Update-StatsTimerInterval
-      Hide-Overlay
-      return
-    }
-    $now = [DateTime]::UtcNow
-    # 非会话页面（上次标题未匹配到本地会话）：保持低频探活，不按 3 秒重复请求
-    if ($script:LastTitleMatched -eq $false -and -not $titleChanged) {
-      if (($now - $script:LastUnmatchedFetchAt).TotalMilliseconds -lt $script:IdleProbeMs) {
-        $script:IsIdle = $true
-        Update-StatsTimerInterval
-        Hide-Overlay
-        return
-      }
-    }
     $url = $script:StatsUrl
-    $url += "?title=" + [System.Uri]::EscapeDataString($title)
-    $wc = [System.Net.WebClient]::new()
-    $wc.Proxy = $null
-    $wc.Encoding = [System.Text.Encoding]::UTF8
-    $json = $wc.DownloadString($url) | ConvertFrom-Json
-    $wc.Dispose()
-    $script:LastUnmatchedFetchAt = $now
-    $serverTitle = if ($json.title) { ([string]$json.title).Trim() } else { "" }
-    $matched = [bool]($title -and $serverTitle -and $title.Trim() -eq $serverTitle)
-    $script:TitleMatched = $matched
-    $script:LastTitleMatched = $matched
+    $cts = [System.Threading.CancellationTokenSource]::new()
+    $cts.CancelAfter(2000)
+    $script:FetchCts = $cts
+    $script:FetchStarted = [DateTime]::UtcNow
+    $script:FetchTask = $script:Http.GetStringAsync([Uri]$url, $cts.Token)
+  } catch {
+    $script:FetchTask = $null
+    $script:FetchCts = $null
+    try { $cts.Dispose() } catch { }
+    Handle-StatsFailure $_.Exception.Message
+  }
+}
+
+function Complete-StatsFetch {
+  if ($null -eq $script:FetchTask) { return }
+  if (-not $script:FetchTask.IsCompleted) {
+    if (([DateTime]::UtcNow - $script:FetchStarted).TotalMilliseconds -gt 2500) {
+      try { $script:FetchCts.Cancel() } catch { }
+      $script:FetchTask = $null
+      try { $script:FetchCts.Dispose() } catch { }
+      $script:FetchCts = $null
+      Handle-StatsFailure "timeout"
+    }
+    return
+  }
+  $task = $script:FetchTask
+  $cts = $script:FetchCts
+  $script:FetchTask = $null
+  $script:FetchCts = $null
+  $json = $null
+  try {
+    $raw = $task.GetAwaiter().GetResult()
+    $json = $raw | ConvertFrom-Json
+  } catch {
+    Handle-StatsFailure $_.Exception.Message
+    return
+  } finally {
+    try { $cts.Dispose() } catch { }
+  }
+  try {
+    if ($null -eq $json) { Handle-StatsFailure "empty response"; return }
     $script:FailCount = 0
-    if (-not $matched) {
+    $serverTitle = if ($json.title) { ([string]$json.title).Trim() } else { "" }
+    if (-not $serverTitle -and -not $json.sessionId) {
       $script:IsIdle = $true
       Update-StatsTimerInterval
       Hide-Overlay
@@ -688,6 +680,7 @@ function Refresh-Stats {
     $sig = Get-StatsSignature $json
     $activityMs = 0.0
     try { if ($null -ne $json.activityAtMs) { $activityMs = [double]$json.activityAtMs } } catch { }
+    $now = [DateTime]::UtcNow
     $sessionChanged = ($sessionId -ne $script:LastSessionId)
     if ($sessionChanged) {
       # 切换到新的任务/会话：仅以本次快照重置基线；若该会话早已静默则直接保持空闲，不做 3 秒连刷
@@ -714,23 +707,17 @@ function Refresh-Stats {
     }
     Update-StatsTimerInterval
 
-    # 数据未变化时不重复重绘界面（仅在快照、语言、主题或标题匹配状态变化时更新）
-    $uiKey = "$sig|$($json.language)|$($json.appearance)|$serverTitle|$matched"
+    # 数据未变化时不重复重绘界面（仅在快照、语言、主题或会话标题变化时更新）
+    $uiKey = "$sig|$($json.language)|$($json.appearance)|$serverTitle"
     if ($uiKey -ne $script:LastUiKey -or -not $script:HasStats) {
       $script:LastUiKey = $uiKey
       Apply-Stats $json
       Update-Position
     }
   } catch {
-    $script:FailCount++
-    $script:IsIdle = $false
-    Update-StatsTimerInterval
-    if ($script:FailCount -eq 1 -or $script:FailCount -eq 3) { Write-Dbg "refresh failed ($($script:FailCount)): $($_.Exception.Message)" }
-    if ($script:FailCount -ge 2) { Hide-Overlay }
-    if ($script:FailCount -ge 3) { Stop-Overlay }
+    Handle-StatsFailure $_.Exception.Message
   }
 }
-
 # 截取主窗口底部条带（排除叠加窗自身区域），检测原生页脚行的中心与高度。
 # 成功返回 @{ RowCenterDip = ...; FontFactor = ... }，失败返回 $null。
 function Get-FooterCalibration {
@@ -815,18 +802,16 @@ function Apply-Calibration($cal) {
 }
 
 function Update-Position {
+  try { Complete-StatsFetch } catch { }
   if ($script:QoderHwnd -eq [IntPtr]::Zero -or -not [QtsNative]::IsWindow($script:QoderHwnd)) {
     $newHwnd = [QtsNative]::FindQoderWindow()
     if ($newHwnd -ne [IntPtr]::Zero -and $newHwnd -ne $script:QoderHwnd) {
       $script:QoderHwnd = $newHwnd
-      try {
-        $helper = [System.Windows.Interop.WindowInteropHelper]::new($win)
-        $helper.Owner = $newHwnd
-        Write-Dbg "qoder window found hwnd=$newHwnd owner attached"
-      } catch {
-        Write-Dbg "owner attach failed: $($_.Exception.Message)"
-      }
+      # 不设置跨进程 Owner（owned window 会让两个进程的窗口消息泵互相等待），
+      # 改用置顶工具窗口 + 前台/位置跟踪。
+      Write-Dbg "qoder window found hwnd=$newHwnd"
       $script:CalibNext = [DateTime]::MinValue
+      $script:FooterDetected = $false
     }
   }
   if ($script:QoderHwnd -eq [IntPtr]::Zero) {
@@ -842,27 +827,13 @@ function Update-Position {
   $fgNow = [QtsNative]::GetForegroundWindow()
   $isForeground = ($fgNow -eq $script:QoderHwnd)
   if ($isForeground -and -not $script:WasForeground) {
-    # 回到 Qoder 前台：立即拉取一次（静默会话仅更新这一份快照后继续低频探活）
     $script:WasForeground = $true
+    $script:CalibNext = [DateTime]::MinValue
     Refresh-Stats
+  } elseif (-not $isForeground) {
+    $script:WasForeground = $false
+    Hide-Overlay
     return
-  }
-  $script:WasForeground = $isForeground
-  # 静默期间仍约每秒轻量读取页头标题：切换到其他任务/会话后立即拉取一次对应数据
-  if ($script:IsIdle -and [DateTime]::UtcNow -ge $script:LastTitleWatch.AddMilliseconds(1000) -and $isForeground) {
-    $script:LastTitleWatch = [DateTime]::UtcNow
-    $liveTitle = $null
-    try { $liveTitle = Get-DisplayedSessionTitle } catch { $liveTitle = $null }
-    if ($liveTitle -ne $script:DisplayedTitle) {
-      $script:DisplayedTitle = $liveTitle
-      $script:LastTitleMatched = $null
-      $script:LastUnmatchedFetchAt = [DateTime]::MinValue
-      $script:IsIdle = $false
-      Update-StatsTimerInterval
-      Write-Dbg ("task switch detected while idle: " + $(if ($liveTitle) { $liveTitle } else { "<none>" }))
-      Refresh-Stats
-      return
-    }
   }
   if ($script:FailCount -ge 2) { return }
   if ($script:OverlayHwnd -eq [IntPtr]::Zero) { return }
@@ -888,47 +859,48 @@ function Update-Position {
   if ($oW + [int](16 * $scale) -gt $qW) { Hide-Overlay; return }
   $x = $qr.Left + [int](($qW - $oW) / 2)
   $y = $qr.Bottom - [int]($script:RowCenterDip * $scale) - [int]($oH / 2)
-  $flags = 0x0001 -bor 0x0004 -bor 0x0010  # SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE
-  [void][QtsNative]::SetWindowPos($script:OverlayHwnd, [IntPtr]::Zero, $x, $y, 0, 0, $flags)
+  $flags = 0x0001 -bor 0x0010  # SWP_NOSIZE | SWP_NOACTIVATE，并置顶（不依赖跨进程 Owner）
+  [void][QtsNative]::SetWindowPos($script:OverlayHwnd, [IntPtr](-1), $x, $y, 0, 0, $flags)
 
-  # 仅当当前视图的页头标题匹配到本地会话时才显示（初始主界面无标题、设置页标题不匹配，均隐藏）
-  if ($script:HasStats -and $script:FailCount -lt 2 -and $script:TitleMatched) {
-    Show-Overlay
-    # 主窗口在前台且气泡未显示时校准行位置与缩放
-    if ([DateTime]::Now -ge $script:CalibNext -and -not $script:TipShown -and [QtsNative]::GetForegroundWindow() -eq $script:QoderHwnd) {
+  # 通过页脚像素校准判断当前是否处于会话页面（替代跨进程 UIA 标题查询）
+  if ([DateTime]::Now -ge $script:CalibNext -and -not $script:TipShown) {
+    $cal = $null
+    try { $cal = Get-FooterCalibration } catch {
       $cal = $null
-      try { $cal = Get-FooterCalibration } catch {
-        $cal = $null
-        if ($script:CalibLogs -lt 6) { $script:CalibLogs++; Write-Dbg "calib error: $($_.Exception.Message)" }
-      }
-      if ($cal -ne $null) {
-        if ($script:CalibLogs -lt 3) {
-          $script:CalibLogs++
-          Write-Dbg ("calib detected: rowCenterDip={0:0.0} bandDip={1:0.0} fontFactor={2:0.00} peak={3:0}" -f $cal.RowCenterDip, $cal.BandDip, $cal.FontFactor, $cal.Peak)
-        }
-        $nearCurrent = ([Math]::Abs($cal.RowCenterDip - $script:RowCenterDip) -le 0.3) -and ([Math]::Abs($cal.FontFactor - $script:FontFactor) -le 0.04)
-        if ($nearCurrent) {
-          $script:CalibPending = $null
-          $script:CalibNext = [DateTime]::Now.AddSeconds(15)
-        } elseif ($script:CalibPending -ne $null -and [Math]::Abs($cal.RowCenterDip - $script:CalibPending.RowCenterDip) -le 1.5 -and [Math]::Abs($cal.FontFactor - $script:CalibPending.FontFactor) -le 0.01) {
-          # 连续两次测量一致才应用，过滤页面切换/弹层等瞬时干扰
-          Apply-Calibration $cal
-          $script:CalibPending = $null
-          $script:CalibNext = [DateTime]::Now.AddSeconds(15)
-        } else {
-          $script:CalibPending = $cal
-          $script:CalibNext = [DateTime]::Now.AddMilliseconds(1500)
-        }
-      } else {
-        $script:CalibPending = $null
-        $script:CalibNext = [DateTime]::Now.AddSeconds(4)
-      }
+      if ($script:CalibLogs -lt 6) { $script:CalibLogs++; Write-Dbg "calib error: $($_.Exception.Message)" }
     }
+    if ($cal -ne $null) {
+      $script:FooterDetected = $true
+      if ($script:CalibLogs -lt 3) {
+        $script:CalibLogs++
+        Write-Dbg ("calib detected: rowCenterDip={0:0.0} bandDip={1:0.0} fontFactor={2:0.00} peak={3:0}" -f $cal.RowCenterDip, $cal.BandDip, $cal.FontFactor, $cal.Peak)
+      }
+      $nearCurrent = ([Math]::Abs($cal.RowCenterDip - $script:RowCenterDip) -le 0.3) -and ([Math]::Abs($cal.FontFactor - $script:FontFactor) -le 0.04)
+      if ($nearCurrent) {
+        $script:CalibPending = $null
+        $script:CalibNext = [DateTime]::Now.AddSeconds(15)
+      } elseif ($script:CalibPending -ne $null -and [Math]::Abs($cal.RowCenterDip - $script:CalibPending.RowCenterDip) -le 1.5 -and [Math]::Abs($cal.FontFactor - $script:CalibPending.FontFactor) -le 0.01) {
+        # 连续两次测量一致才应用，过滤页面切换/弹层等瞬时干扰
+        Apply-Calibration $cal
+        $script:CalibPending = $null
+        $script:CalibNext = [DateTime]::Now.AddSeconds(15)
+      } else {
+        $script:CalibPending = $cal
+        $script:CalibNext = [DateTime]::Now.AddMilliseconds(1500)
+      }
+    } else {
+      $script:FooterDetected = $false
+      $script:CalibPending = $null
+      $script:CalibNext = [DateTime]::Now.AddSeconds(4)
+    }
+  }
+
+  if ($script:HasStats -and $script:FailCount -lt 2 -and $script:FooterDetected) {
+    Show-Overlay
   } else {
     Hide-Overlay
   }
 }
-
 function Update-Hover {
   try {
     if (-not $script:Visible -or $script:OverlayHwnd -eq [IntPtr]::Zero -or $script:TooltipHwnd -eq [IntPtr]::Zero) {
@@ -990,8 +962,8 @@ function Update-Hover {
       if ($tx + $tW -gt $qr.Right - 8) { $tx = $qr.Right - 8 - $tW }
       $ty = $or.Top - $tH - [int](8 * $scale)
       if ($ty -lt $qr.Top + 4) { $ty = $or.Bottom + [int](6 * $scale) }
-      $flags = 0x0001 -bor 0x0004 -bor 0x0010
-      [void][QtsNative]::SetWindowPos($script:TooltipHwnd, [IntPtr]::Zero, $tx, $ty, 0, 0, $flags)
+      $flags = 0x0001 -bor 0x0010
+      [void][QtsNative]::SetWindowPos($script:TooltipHwnd, [IntPtr](-1), $tx, $ty, 0, 0, $flags)
       Show-Tooltip
     }
   } catch {
@@ -1026,7 +998,6 @@ $win.Add_SourceInitialized({
     $script:QoderHwnd = [QtsNative]::FindQoderWindow()
     Write-Dbg "initial qoder hwnd=$($script:QoderHwnd)"
     if ($script:QoderHwnd -ne [IntPtr]::Zero) {
-      $helper.Owner = $script:QoderHwnd
       $script:WasForeground = ([QtsNative]::GetForegroundWindow() -eq $script:QoderHwnd)
     }
     Apply-Appearance "dark" 0.0
