@@ -62,7 +62,7 @@ function T([string]$zh, [string]$en) {
 # 新实例等待接手单实例互斥量。旧实例若仍连着同端口的新服务不会因请求失败退出，
 # 改为版本握手：/stats 返回 serverVersion，与脚本版本不一致的旧实例自行退出。
 # 等待窗口放宽到约 20 秒，覆盖旧实例静默探活（15 秒）才发现版本差异的情况。
-$script:ScriptVersion = "0.6.3"
+$script:ScriptVersion = "0.6.4"
 $mutex = New-Object System.Threading.Mutex($false, "Local\QoderTokenStatusOverlay_v1")
 $acquired = $false
 for ($i = 0; $i -lt 80 -and -not $acquired; $i++) {
@@ -202,7 +202,7 @@ public static class QtsCalib {
     double thr = Math.Max(3.0, cntX * 0.025);
     double lowThr = Math.Max(1.5, cntX * 0.006);
     // 内容带判定与采样列数解耦：全宽采样或排除叠加条区域后，原生页脚文字列数基本不变
-    double minPeak = Math.Max(8.0, cntX * 0.03);
+    double minPeak = Math.Max(8.0, cntX * 0.02);
     double bestOffset = 1e12;
     double bestCenter = -1;
     double bestHeight = 0;
@@ -448,7 +448,8 @@ $win.AllowsTransparency = $true
 $win.Background = [System.Windows.Media.Brushes]::Transparent
 $win.ShowInTaskbar = $false
 $win.ShowActivated = $false
-$win.Topmost = $false
+# 由 WPF 维护置顶状态：仅靠 SetWindowPos 单次置顶在窗口隐藏/显示切换后可能丢失 WS_EX_TOPMOST
+$win.Topmost = $true
 $win.ResizeMode = [System.Windows.ResizeMode]::NoResize
 $win.SizeToContent = [System.Windows.SizeToContent]::WidthAndHeight
 $win.Focusable = $false
@@ -474,7 +475,7 @@ $tipWin.AllowsTransparency = $true
 $tipWin.Background = [System.Windows.Media.Brushes]::Transparent
 $tipWin.ShowInTaskbar = $false
 $tipWin.ShowActivated = $false
-$tipWin.Topmost = $false
+$tipWin.Topmost = $true
 $tipWin.ResizeMode = [System.Windows.ResizeMode]::NoResize
 $tipWin.SizeToContent = [System.Windows.SizeToContent]::Manual
 $tipWin.Width = 10

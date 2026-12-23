@@ -11,7 +11,7 @@
 [![Install on Qoder Marketplace](https://img.shields.io/badge/Qoder%20Marketplace-Install%20Plugin-2ea44f?style=for-the-badge)](https://qoder.cn/marketplace/plugin?id=f8cfcb0c-9023-4fc5-b432-c9c0583ea684)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-0.6.3-blue.svg)](dist/qoder-token-status-0.6.3.zip)
+[![Version](https://img.shields.io/badge/version-0.6.4-blue.svg)](dist/qoder-token-status-0.6.4.zip)
 [![Platform](https://img.shields.io/badge/Qoder%20CN-Desktop%20%C2%B7%20Windows%20%C2%B7%20macOS%20%C2%B7%20Linux-lightgrey.svg)](#compatibility-and-limitations)
 [![Local only](https://img.shields.io/badge/network-localhost%20only-success.svg)](#privacy-and-network)
 
@@ -118,7 +118,7 @@
 
 ### Option 2: Import the release ZIP
 
-1. Download [`dist/qoder-token-status-0.6.3.zip`](dist/qoder-token-status-0.6.3.zip).
+1. Download [`dist/qoder-token-status-0.6.4.zip`](dist/qoder-token-status-0.6.4.zip).
 2. In Qoder CN, import it as a **local plugin ZIP** in Extensions / plugin management and enable it.
 3. Reload plugins in the Extensions view (or restart Qoder). The bottom status bar appears automatically (macOS / Linux are theoretical ports; if it does not appear, check the overlay log or set `QODER_TOKEN_STATUS_NO_OVERLAY=1` to use only the inline card and sidebar views).
 
@@ -140,7 +140,7 @@ Import the resulting ZIP as in Option 2.
 
 ### Option 4: Manual installation
 
-1. Copy the plugin files to `<QODER_CONFIG_DIR>/plugins/cache/local/qoder-token-status/0.6.3/`.
+1. Copy the plugin files to `<QODER_CONFIG_DIR>/plugins/cache/local/qoder-token-status/0.6.4/`.
    For Qoder CN, `<QODER_CONFIG_DIR>` defaults to `~/.qoder-cn` (`%USERPROFILE%\.qoder-cn` on Windows, `~/.qoder-cn` on macOS / Linux).
 2. Register it in `<QODER_CONFIG_DIR>/plugins/installed_plugins_v2.json` under `plugins` (keep existing entries):
 
@@ -150,7 +150,7 @@ Import the resulting ZIP as in Option 2.
     {
       "scope": "user",
       "installPath": "C:\\Users\\<you>\\.qoder-cn\\plugins\\cache\\local\\qoder-token-status\\0.6.0",
-      "version": "0.6.3",
+      "version": "0.6.4",
       "installedAt": "2026-01-01T00:00:00.000Z",
       "appRowId": "local:plugin:qoder-token-status",
       "displayName": "Token 状态栏"
@@ -159,7 +159,7 @@ Import the resulting ZIP as in Option 2.
 }
 ```
 
-   On macOS / Linux use the actual absolute `installPath`, e.g. `/Users/<you>/.qoder-cn/plugins/cache/local/qoder-token-status/0.6.3` or `/home/<you>/.qoder-cn/plugins/cache/local/qoder-token-status/0.6.3`.
+   On macOS / Linux use the actual absolute `installPath`, e.g. `/Users/<you>/.qoder-cn/plugins/cache/local/qoder-token-status/0.6.4` or `/home/<you>/.qoder-cn/plugins/cache/local/qoder-token-status/0.6.4`.
 
 3. Add `"qoder-token-status@local": true` under `enabledPlugins` in `<QODER_CONFIG_DIR>/settings.json`.
 4. Reload plugins in the Extensions view or restart Qoder.
