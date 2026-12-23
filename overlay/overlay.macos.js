@@ -124,7 +124,16 @@ function run(argv) {
 
   var tmpDir = String(ObjC.unwrap($.NSTemporaryDirectory()) || "/tmp").replace(/\/+$/, "");
   var lockPath = tmpDir + "/qoder-token-status-overlay-macos.lock";
+  var hbPath = tmpDir + "/qoder-token-status-overlay.hb";
   var selfPid = $.NSProcessInfo.processInfo.processIdentifier;
+
+  function writeHeartbeat() {
+    try {
+      $(String(Date.now())).writeToFileAtomicallyEncodingError(hbPath, true, $.NSUTF8StringEncoding, null);
+    } catch (e) {
+      // heartbeat must never break the overlay
+    }
+  }
 
   // 单实例锁：旧实例退出前（最长约 15 秒）新实例等待接手。
   function acquireLock() {
@@ -779,6 +788,11 @@ function run(argv) {
       // ignore
     }
     try {
+      $.NSFileManager.defaultManager.removeItemAtPathError($(hbPath), null);
+    } catch (e) {
+      // ignore
+    }
+    try {
       $.NSApp.terminate(null);
     } catch (e) {
       // ignore
@@ -852,6 +866,10 @@ function run(argv) {
 
   function tickTrack() {
     if (state.stopped) return;
+    if (Date.now() >= (state.nextHb || 0)) {
+      state.nextHb = Date.now() + 5000;
+      writeHeartbeat();
+    }
     // 其他应用在前台时不做窗口枚举与 HTTP 请求，并停止刷新定时器；
     // 仅在 Qoder 退出/消失超过 15 秒后退出。
     if (!isQoderFrontmost()) {
@@ -981,6 +999,22 @@ function run(argv) {
   }
   if (macosVersion.major > 0 && macosVersion.major < 12) {
     log("macOS 12+ is required (found " + macosVersion.major + "." + macosVersion.minor + "); overlay skipped.");
+    return;
+  }
+
+  // 启动闸门：等 Qoder 进程与主窗口就绪后再构建 UI/启动定时器，避免与主程序启动争抢资源
+  var gateReady = false;
+  for (var g = 0; g < 120 && !gateReady; g++) {
+    delay(1);
+    if (g % 5 === 0) writeHeartbeat();
+    try {
+      if (isQoderRunning() && findQoderWindow()) gateReady = true;
+    } catch (e) {
+      // keep waiting
+    }
+  }
+  if (!gateReady) {
+    log("startup gate: qoder not ready within 120s; exit");
     return;
   }
 

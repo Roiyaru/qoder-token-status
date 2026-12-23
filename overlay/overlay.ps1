@@ -62,7 +62,7 @@ function T([string]$zh, [string]$en) {
 # 新实例等待接手单实例互斥量。旧实例若仍连着同端口的新服务不会因请求失败退出，
 # 改为版本握手：/stats 返回 serverVersion，与脚本版本不一致的旧实例自行退出。
 # 等待窗口放宽到约 20 秒，覆盖旧实例静默探活（15 秒）才发现版本差异的情况。
-$script:ScriptVersion = "0.6.2"
+$script:ScriptVersion = "0.6.3"
 $mutex = New-Object System.Threading.Mutex($false, "Local\QoderTokenStatusOverlay_v1")
 $acquired = $false
 for ($i = 0; $i -lt 80 -and -not $acquired; $i++) {
@@ -201,7 +201,8 @@ public static class QtsCalib {
     // 字形抗锯齿边缘，得到准确的内容带高度（用于自适应字号缩放）。
     double thr = Math.Max(3.0, cntX * 0.025);
     double lowThr = Math.Max(1.5, cntX * 0.006);
-    double minPeak = Math.Max(8.0, cntX * 0.08);
+    // 内容带判定与采样列数解耦：全宽采样或排除叠加条区域后，原生页脚文字列数基本不变
+    double minPeak = Math.Max(8.0, cntX * 0.03);
     double bestOffset = 1e12;
     double bestCenter = -1;
     double bestHeight = 0;
@@ -797,7 +798,10 @@ function Get-FooterCalibration([IntPtr]$ExcludeHwnd = [IntPtr]::Zero) {
   $y0 = $qr.Bottom - [int](($stripBottomDip + $stripHeightDip) * $scale)
   $y1 = $qr.Bottom - [int]($stripBottomDip * $scale)
   $x0 = [Math]::Max($qr.Left + 4, $or.Left - [int](520 * $scale))
-  $x1 = [Math]::Min($qr.Right - 4, $or.Right + [int](520 * $scale))
+  # 裁掉右侧角落区域：新版 Qoder 右下角的帮助按钮与页脚文字行纵向重叠，
+  # 不裁掉会被并入内容带导致带高超过阈值而校准失败。
+  $rightGuardDip = 96.0
+  $x1 = [Math]::Min($qr.Right - 4 - [int]($rightGuardDip * $scale), $or.Right + [int](520 * $scale))
   $w = $x1 - $x0
   $h = $y1 - $y0
   if ($w -lt [int](140 * $scale) -or $h -lt [int](24 * $scale)) { return $null }
@@ -1136,11 +1140,11 @@ $win.Add_Closed({
   try { [void]$mutex.ReleaseMutex() } catch { }
 })
 
-# ---------- 启动闸门：等 Qoder 主程序加载完成后再显示叠加条 ----------
-# 条件：主窗口可见、消息泵未挂起、在前台、进程启动 >=10 秒、原生页脚已渲染
-# （连续两次像素探测位置一致）。闸门期间不启动定时器、不发 HTTP，仅每秒轻量探测，
-# 避免与主程序启动阶段争抢 CPU/消息泵。超时退出后由服务端巡检补拉起。
-$gatePrev = $null
+# ---------- 启动闸门：等 Qoder 主窗口就绪后再启动叠加条 ----------
+# 条件：主窗口可见、未最小化、消息泵未挂起、进程启动 >=10 秒。不依赖像素校准：
+# 叠加条显示前 Update-Position 会用排除自身区域的方式校准，未检测到页脚时保持隐藏。
+# 闸门期间不启动定时器、不发 HTTP，仅每秒轻量探测，避免与主程序启动阶段争抢资源。
+# 超时退出后由服务端巡检补拉起。
 $gateReady = $false
 for ($g = 0; $g -lt 120 -and -not $gateReady; $g++) {
   Start-Sleep -Milliseconds 1000
@@ -1148,25 +1152,17 @@ for ($g = 0; $g -lt 120 -and -not $gateReady; $g++) {
     try { [System.IO.File]::WriteAllText($script:HeartbeatPath, [DateTime]::UtcNow.Ticks.ToString()) } catch { }
   }
   $h = [QtsNative]::FindQoderWindow()
-  if ($h -eq [IntPtr]::Zero) { $gatePrev = $null; continue }
-  if ([QtsNative]::IsIconic($h) -or -not [QtsNative]::IsWindowVisible($h)) { $gatePrev = $null; continue }
-  if ([QtsNative]::IsHungAppWindow($h)) { $gatePrev = $null; continue }
-  if ([QtsNative]::GetForegroundWindow() -ne $h) { $gatePrev = $null; continue }
+  if ($h -eq [IntPtr]::Zero) { continue }
+  if ([QtsNative]::IsIconic($h) -or -not [QtsNative]::IsWindowVisible($h)) { continue }
+  if ([QtsNative]::IsHungAppWindow($h)) { continue }
   try {
     $uptime = ((Get-Date) - [System.Diagnostics.Process]::GetProcessById([int][QtsNative]::WindowPid($h)).StartTime).TotalSeconds
-    if ($uptime -lt 10) { $gatePrev = $null; continue }
+    if ($uptime -lt 10) { continue }
   } catch {
-    $gatePrev = $null; continue
+    continue
   }
   $script:QoderHwnd = $h
-  $cal = $null
-  try { $cal = Get-FooterCalibration ([IntPtr]::Zero) } catch { }
-  if ($cal -eq $null) { $gatePrev = $null; continue }
-  if ($gatePrev -ne $null -and [Math]::Abs($cal.RowCenterDip - $gatePrev.RowCenterDip) -le 1.5) {
-    $gateReady = $true
-  } else {
-    $gatePrev = $cal
-  }
+  $gateReady = $true
 }
 if (-not $gateReady) {
   Write-Dbg "startup gate: qoder not ready within 120s; exit"
