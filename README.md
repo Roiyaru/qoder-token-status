@@ -11,7 +11,7 @@
 [![安装插件 · Qoder 官方插件市场](https://img.shields.io/badge/Qoder%20Marketplace-Install%20Plugin-2ea44f?style=for-the-badge)](https://qoder.cn/marketplace/plugin?id=f8cfcb0c-9023-4fc5-b432-c9c0583ea684)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-0.6.4-blue.svg)](dist/qoder-token-status-0.6.4.zip)
+[![Version](https://img.shields.io/badge/version-0.6.5-blue.svg)](dist/qoder-token-status-0.6.5.zip)
 [![Platform](https://img.shields.io/badge/Qoder%20CN-Desktop%20%C2%B7%20Windows%20%C2%B7%20macOS%20%C2%B7%20Linux-lightgrey.svg)](#兼容性与已知限制)
 [![Local only](https://img.shields.io/badge/network-localhost%20only-success.svg)](#隐私与网络)
 
@@ -118,7 +118,7 @@
 
 ### 方式二：直接导入安装包
 
-1. 下载 [`dist/qoder-token-status-0.6.4.zip`](dist/qoder-token-status-0.6.4.zip)。
+1. 下载 [`dist/qoder-token-status-0.6.5.zip`](dist/qoder-token-status-0.6.5.zip)。
 2. 在 Qoder CN 的扩展 / 插件管理中以**本地插件 ZIP** 导入并启用（或通过 Qoder 设置中的本地插件安装能力导入）。
 3. 重启 Qoder 或在 Extensions 视图重载插件，主界面底部状态条会自动出现（macOS / Linux 为理论适配，若未出现可查看日志，必要时设置 `QODER_TOKEN_STATUS_NO_OVERLAY=1` 仅使用内联卡片与侧栏视图）。
 
@@ -140,7 +140,7 @@ Compress-Archive -Path .qoder-plugin, .mcp.json, package.json, README.md, LICENS
 
 ### 方式四：手动安装（无安装工具时）
 
-1. 把插件文件复制到 `<QODER_CONFIG_DIR>/plugins/cache/local/qoder-token-status/0.6.4/`。
+1. 把插件文件复制到 `<QODER_CONFIG_DIR>/plugins/cache/local/qoder-token-status/0.6.5/`。
    其中 `<QODER_CONFIG_DIR>` 在 Qoder CN 下默认为 `~/.qoder-cn`（Windows 为 `%USERPROFILE%\.qoder-cn`，macOS / Linux 为 `~/.qoder-cn`）。
 2. 在 `<QODER_CONFIG_DIR>/plugins/installed_plugins_v2.json` 的 `plugins` 对象中登记（保留已有条目）：
 
@@ -150,7 +150,7 @@ Compress-Archive -Path .qoder-plugin, .mcp.json, package.json, README.md, LICENS
     {
       "scope": "user",
       "installPath": "C:\\Users\\<你>\\.qoder-cn\\plugins\\cache\\local\\qoder-token-status\\0.6.0",
-      "version": "0.6.4",
+      "version": "0.6.5",
       "installedAt": "2026-01-01T00:00:00.000Z",
       "appRowId": "local:plugin:qoder-token-status",
       "displayName": "Token 状态栏"
@@ -159,7 +159,7 @@ Compress-Archive -Path .qoder-plugin, .mcp.json, package.json, README.md, LICENS
 }
 ```
 
-   macOS / Linux 下 `installPath` 使用实际绝对路径，例如 `/Users/<你>/.qoder-cn/plugins/cache/local/qoder-token-status/0.6.4` 或 `/home/<你>/.qoder-cn/plugins/cache/local/qoder-token-status/0.6.4`。
+   macOS / Linux 下 `installPath` 使用实际绝对路径，例如 `/Users/<你>/.qoder-cn/plugins/cache/local/qoder-token-status/0.6.5` 或 `/home/<你>/.qoder-cn/plugins/cache/local/qoder-token-status/0.6.5`。
 
 3. 在 `<QODER_CONFIG_DIR>/settings.json` 的 `enabledPlugins` 中加入 `"qoder-token-status@local": true`。
 4. 重启 Qoder 或在 Extensions 视图重载插件。

@@ -62,7 +62,7 @@ function T([string]$zh, [string]$en) {
 # 新实例等待接手单实例互斥量。旧实例若仍连着同端口的新服务不会因请求失败退出，
 # 改为版本握手：/stats 返回 serverVersion，与脚本版本不一致的旧实例自行退出。
 # 等待窗口放宽到约 20 秒，覆盖旧实例静默探活（15 秒）才发现版本差异的情况。
-$script:ScriptVersion = "0.6.4"
+$script:ScriptVersion = "0.6.5"
 $mutex = New-Object System.Threading.Mutex($false, "Local\QoderTokenStatusOverlay_v1")
 $acquired = $false
 for ($i = 0; $i -lt 80 -and -not $acquired; $i++) {
@@ -310,9 +310,10 @@ $script:TipCtxDetail = ""
 # SetWindowPos 节流：仅在位置变化或重新显示时重设置顶，避免 5Hz 无意义的 Z 序变更
 $script:LastPosKey = ""
 $script:NeedTopmost = $true
-# 切换任务的即时拉取信号：渲染进程把路由写入 Local Storage leveldb，
-# 只 stat 目录取最新写入时间（本地只读，不触碰 Qoder），变化即拉一次 /stats
+# 切换任务的即时拉取信号：渲染进程的 ChatSession 事件立即写入渲染日志，而 Local Storage
+# 路由写入有约 5 秒延迟；只需轻量 stat 文件指纹，变化即拉一次 /stats
 $script:RouteDir = [System.IO.Path]::Combine($env:APPDATA, "com.qodercn.app.stable", "Local Storage", "leveldb")
+$script:LogsDir = [System.IO.Path]::Combine($env:APPDATA, "com.qodercn.app.stable", "logs")
 $script:RouteStamp = ""
 # 心跳：服务端巡检据此判断实例存活，丢失后自动补拉起
 $script:HeartbeatPath = [System.IO.Path]::Combine($env:TEMP, "qoder-token-status-overlay.hb")
@@ -335,7 +336,22 @@ function Get-RouteStamp {
         if ($t -gt $max) { $max = $t }
       }
     }
-    return "$count|$max"
+    $logPart = ""
+    try {
+      $logLeaf = ""
+      foreach ($d in [System.IO.Directory]::GetDirectories($script:LogsDir)) {
+        $leaf = [System.IO.Path]::GetFileName($d)
+        if ([string]::CompareOrdinal($leaf, $logLeaf) -gt 0) { $logLeaf = $leaf }
+      }
+      if ($logLeaf) {
+        $lf = [System.IO.Path]::Combine($script:LogsDir, $logLeaf, "renderer.log")
+        if ([System.IO.File]::Exists($lf)) {
+          $li = [System.IO.FileInfo]::new($lf)
+          $logPart = "$logLeaf|$($li.Length)|$($li.LastWriteTimeUtc.Ticks)"
+        }
+      }
+    } catch { }
+    return "$count|$max|$logPart"
   } catch {
     return ""
   }
@@ -667,18 +683,18 @@ function Handle-StatsFailure([string]$message) {
 # 不再在 UI 线程同步阻塞下载（旧的 WebClient.DownloadString 已移除）。
 function Refresh-Stats {
   try {
-    if ($script:FetchTask -ne $null) { return }
-    if ($script:QoderHwnd -eq [IntPtr]::Zero) { return }
+    if ($script:FetchTask -ne $null) { return $false }
+    if ($script:QoderHwnd -eq [IntPtr]::Zero) { return $false }
     if ([QtsNative]::IsIconic($script:QoderHwnd) -or -not [QtsNative]::IsWindowVisible($script:QoderHwnd)) {
       Hide-Overlay
       $script:IsIdle = $false
       Update-StatsTimerInterval
-      return
+      return $false
     }
     # 其他应用在前台时不发起 HTTP 请求；回到前台时由 Update-Position 立即拉取一次
     if ([QtsNative]::GetForegroundWindow() -ne $script:QoderHwnd) {
       Hide-Tooltip
-      return
+      return $false
     }
     $url = $script:StatsUrl
     $cts = [System.Threading.CancellationTokenSource]::new()
@@ -686,11 +702,13 @@ function Refresh-Stats {
     $script:FetchCts = $cts
     $script:FetchStarted = [DateTime]::UtcNow
     $script:FetchTask = $script:Http.GetStringAsync([Uri]$url, $cts.Token)
+    return $true
   } catch {
     $script:FetchTask = $null
     $script:FetchCts = $null
     try { $cts.Dispose() } catch { }
     Handle-StatsFailure $_.Exception.Message
+    return $false
   }
 }
 
@@ -928,8 +946,12 @@ function Update-Position {
   # 本地存储写入（含切换任务的路由更新）立即拉一次，避免静默探活期切换任务最长等 15 秒
   $routeStamp = Get-RouteStamp
   if ($routeStamp -ne $script:RouteStamp) {
-    $script:RouteStamp = $routeStamp
-    if ($script:HasStats) { Refresh-Stats }
+    if (-not $script:HasStats) {
+      $script:RouteStamp = $routeStamp
+    } elseif (Refresh-Stats) {
+      # 仅在实际发起请求后推进指纹；请求在途时保留旧指纹，下个 tick 重试避免丢失切换信号
+      $script:RouteStamp = $routeStamp
+    }
   }
   if ($script:FailCount -ge 2) { return }
   if ($script:OverlayHwnd -eq [IntPtr]::Zero) { return }

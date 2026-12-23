@@ -669,14 +669,71 @@ function toEpochMs(value) {
 }
 
 // 渲染进程把当前路由（#/chat/<sessionId>?surface=…）持久化在 Local Storage 的
-// lastRoute.v1，切换任务时立即更新。叠加条不读跨进程 UIA 时，这是唯一能判断
-// "正在查看哪个会话"的通用信号；只读本地文件，按目录指纹缓存。
+// lastRoute.v1，但该写入有约 5 秒延迟；渲染日志里的 ChatSession 事件在切换后
+// 立即落盘，作为快速信号优先使用，缺失时回退 lastRoute.v1。只读本地文件，按指纹缓存。
 const LAST_ROUTE_KEY = Buffer.from("lastRoute.v1", "ascii");
 // 形如 #/<kind>/<sessionId>?…；首页与 #/?draft=… 草稿路由不匹配，交由调用方回退
 const ROUTE_SESSION_RE = /#\/[A-Za-z0-9_.-]*\/([A-Za-z0-9_-]{1,128})(?=[?#]|$)/;
+const RENDERER_SESSION_RE = /\[ChatSession\][^\r\n]*"sessionId":"([A-Za-z0-9_-]{1,128})"/g;
 let lastRouteCache = { stamp: "", sessionId: null };
+let rendererHintCache = { stamp: "", sessionId: null };
+
+function latestRendererLog() {
+  const logsDir = path.join(appDataDir(), "logs");
+  let entries;
+  try {
+    entries = fs.readdirSync(logsDir, { withFileTypes: true });
+  } catch {
+    return null;
+  }
+  let newest = "";
+  for (const entry of entries) {
+    if (entry.isDirectory() && entry.name > newest) newest = entry.name;
+  }
+  if (!newest) return null;
+  const file = path.join(logsDir, newest, "renderer.log");
+  try {
+    return { file, stat: fs.statSync(file) };
+  } catch {
+    return null;
+  }
+}
+
+function readRendererViewedSessionId() {
+  const info = latestRendererLog();
+  if (!info) return null;
+  const stamp = `${info.file}|${info.stat.size}|${info.stat.mtimeMs}`;
+  if (rendererHintCache.stamp === stamp) return rendererHintCache.sessionId;
+  let sessionId = null;
+  try {
+    const maxBytes = 256 * 1024;
+    const length = Math.min(info.stat.size, maxBytes);
+    const buf = Buffer.allocUnsafe(length);
+    const fd = fs.openSync(info.file, "r");
+    try {
+      fs.readSync(fd, buf, 0, length, info.stat.size - length);
+    } finally {
+      fs.closeSync(fd);
+    }
+    const lines = buf.toString("utf8").split(/\r?\n/);
+    // 尾读可能从行中间开始，丢弃首行残片
+    if (info.stat.size > length) lines.shift();
+    for (const line of lines) {
+      if (!line.includes("[ChatSession]")) continue;
+      RENDERER_SESSION_RE.lastIndex = 0;
+      const match = RENDERER_SESSION_RE.exec(line);
+      if (match) sessionId = match[1];
+    }
+  } catch {
+    sessionId = null;
+  }
+  rendererHintCache = { stamp, sessionId };
+  return sessionId;
+}
 
 export function readViewedSessionId() {
+  const hinted = readRendererViewedSessionId();
+  if (hinted && findSessionFile(hinted)) return hinted;
   const dir = path.join(appDataDir(), "Local Storage", "leveldb");
   let names;
   try {
