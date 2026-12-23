@@ -13,7 +13,8 @@
 param(
   [int]$Port = 47821,
   [string]$StatsUrl = "",
-  [string]$LogPath = ""
+  [string]$LogPath = "",
+  [int]$ServerPid = 0
 )
 
 $ErrorActionPreference = "Stop"
@@ -58,16 +59,17 @@ function T([string]$zh, [string]$en) {
 }
 
 # 插件更新/重载时旧的叠加窗可能还在退出过程中（最长约 15 秒检测到服务断开后退出），
-# 新实例最长等待约 30 秒接手单实例互斥量，避免服务重启后叠加条丢失。
-# 单实例互斥：正常退出时释放。等待时间缩短到约 4 秒，旧实例在服务失联后约 3 秒内退出自身；
-# 避免多个实例长时间排队（旧行为每次等待 30 秒并反复重启）。
+# 新实例等待接手单实例互斥量。旧实例若仍连着同端口的新服务不会因请求失败退出，
+# 改为版本握手：/stats 返回 serverVersion，与脚本版本不一致的旧实例自行退出。
+# 等待窗口放宽到约 20 秒，覆盖旧实例静默探活（15 秒）才发现版本差异的情况。
+$script:ScriptVersion = "0.6.2"
 $mutex = New-Object System.Threading.Mutex($false, "Local\QoderTokenStatusOverlay_v1")
 $acquired = $false
-for ($i = 0; $i -lt 16 -and -not $acquired; $i++) {
+for ($i = 0; $i -lt 80 -and -not $acquired; $i++) {
   try { $acquired = $mutex.WaitOne(250) } catch [System.Threading.AbandonedMutexException] { $acquired = $true }
 }
 if (-not $acquired) { Write-Dbg "another overlay instance is active; exit"; exit 0 }
-Write-Dbg ("overlay start port=$Port pid=$PID ps=" + $PSVersionTable.PSVersion.ToString())
+Write-Dbg ("overlay start port=$Port pid=$PID server=$ServerPid ps=" + $PSVersionTable.PSVersion.ToString())
 
 # 在创建任何窗口前声明 Per-Monitor V2 DPI 感知：Win32 坐标统一为物理像素，
 # 文字按系统缩放原生渲染（清晰不模糊）。
@@ -111,6 +113,22 @@ public static class QtsNative {
   [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")] public static extern IntPtr SetWindowLongPtr(IntPtr hWnd, int idx, IntPtr val);
   [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT p);
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern bool IsHungAppWindow(IntPtr hWnd);
+  [DllImport("kernel32.dll")] public static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
+  [DllImport("kernel32.dll")] public static extern bool GetExitCodeProcess(IntPtr h, out uint code);
+  [DllImport("kernel32.dll")] public static extern bool CloseHandle(IntPtr h);
+
+  public static uint WindowPid(IntPtr h) {
+    uint pid; GetWindowThreadProcessId(h, out pid); return pid;
+  }
+
+  // 句柄在进程启动时打开并持有：进程退出后句柄仍可查询退出码，不受 pid 复用影响
+  public static bool ProcessAlive(IntPtr h) {
+    if (h == IntPtr.Zero) return true;
+    uint code;
+    if (!GetExitCodeProcess(h, out code)) return true;
+    return code == 259; // STILL_ACTIVE
+  }
 
   public static IntPtr FindQoderWindow() {
     IntPtr best = IntPtr.Zero;
@@ -288,6 +306,39 @@ $script:IsIdle = $false
 $script:WasForeground = $false
 $script:HoverLogs = 0
 $script:TipCtxDetail = ""
+# SetWindowPos 节流：仅在位置变化或重新显示时重设置顶，避免 5Hz 无意义的 Z 序变更
+$script:LastPosKey = ""
+$script:NeedTopmost = $true
+# 切换任务的即时拉取信号：渲染进程把路由写入 Local Storage leveldb，
+# 只 stat 目录取最新写入时间（本地只读，不触碰 Qoder），变化即拉一次 /stats
+$script:RouteDir = [System.IO.Path]::Combine($env:APPDATA, "com.qodercn.app.stable", "Local Storage", "leveldb")
+$script:RouteStamp = ""
+# 心跳：服务端巡检据此判断实例存活，丢失后自动补拉起
+$script:HeartbeatPath = [System.IO.Path]::Combine($env:TEMP, "qoder-token-status-overlay.hb")
+$script:NextHeartbeat = [DateTime]::MinValue
+# 硬生命周期绑定：服务进程或 Qoder 主进程任一退出立即自杀（句柄监视，1 秒一次）
+$script:ServerProcHandle = [IntPtr]::Zero
+$script:QoderProcHandle = [IntPtr]::Zero
+$script:NextLiveness = [DateTime]::MinValue
+if ($ServerPid -gt 0) {
+  $script:ServerProcHandle = [QtsNative]::OpenProcess(0x1000, $false, [uint32]$ServerPid)  # PROCESS_QUERY_LIMITED_INFORMATION
+}
+function Get-RouteStamp {
+  try {
+    $count = 0
+    $max = [long]0
+    foreach ($f in [System.IO.Directory]::GetFiles($script:RouteDir)) {
+      if ($f.EndsWith(".ldb") -or $f.EndsWith(".log")) {
+        $count++
+        $t = [System.IO.File]::GetLastWriteTimeUtc($f).Ticks
+        if ($t -gt $max) { $max = $t }
+      }
+    }
+    return "$count|$max"
+  } catch {
+    return ""
+  }
+}
 
 function New-IconPath([string]$data, [double]$strokeWidth) {
   $path = [System.Windows.Shapes.Path]::new()
@@ -445,6 +496,7 @@ function Show-Overlay {
   if (-not $script:Visible) {
     $win.Visibility = [System.Windows.Visibility]::Visible
     $script:Visible = $true
+    $script:NeedTopmost = $true
     Write-Dbg "show overlay"
   }
 }
@@ -452,6 +504,7 @@ function Hide-Overlay {
   if ($script:Visible) {
     $win.Visibility = [System.Windows.Visibility]::Hidden
     $script:Visible = $false
+    $script:NeedTopmost = $true
     Write-Dbg "hide overlay"
   }
   Hide-Tooltip
@@ -668,6 +721,12 @@ function Complete-StatsFetch {
   try {
     if ($null -eq $json) { Handle-StatsFailure "empty response"; return }
     $script:FailCount = 0
+    # 版本握手：服务端已更新而本实例是旧脚本时自行退出，让新实例接手互斥量
+    if ($json.serverVersion -and [string]$json.serverVersion -ne $script:ScriptVersion) {
+      Write-Dbg "server version $([string]$json.serverVersion) != script $($script:ScriptVersion); exit"
+      Stop-Overlay
+      return
+    }
     $serverTitle = if ($json.title) { ([string]$json.title).Trim() } else { "" }
     if (-not $serverTitle -and -not $json.sessionId) {
       $script:IsIdle = $true
@@ -720,11 +779,12 @@ function Complete-StatsFetch {
 }
 # 截取主窗口底部条带（排除叠加窗自身区域），检测原生页脚行的中心与高度。
 # 成功返回 @{ RowCenterDip = ...; FontFactor = ... }，失败返回 $null。
-function Get-FooterCalibration {
+function Get-FooterCalibration([IntPtr]$ExcludeHwnd = [IntPtr]::Zero) {
   $qr = [QtsNative+RECT]::new()
   $or = [QtsNative+RECT]::new()
   if (-not [QtsNative]::GetWindowRect($script:QoderHwnd, [ref]$qr)) { return $null }
-  if (-not [QtsNative]::GetWindowRect($script:OverlayHwnd, [ref]$or)) { return $null }
+  $hasExclude = ($ExcludeHwnd -ne [IntPtr]::Zero) -and [QtsNative]::GetWindowRect($ExcludeHwnd, [ref]$or)
+  if (-not $hasExclude) { $or = $qr }
   $qW = $qr.Right - $qr.Left
   $qH = $qr.Bottom - $qr.Top
   if ($qW -le 0 -or $qH -le 0) { return $null }
@@ -762,8 +822,12 @@ function Get-FooterCalibration {
     if ($bmp -ne $null) { $bmp.Dispose() }
   }
 
-  $ex0 = ($or.Left - [int](10 * $scale)) - $x0
-  $ex1 = ($or.Right + [int](10 * $scale)) - $x0
+  $ex0 = -1
+  $ex1 = -1
+  if ($hasExclude) {
+    $ex0 = ($or.Left - [int](10 * $scale)) - $x0
+    $ex1 = ($or.Right + [int](10 * $scale)) - $x0
+  }
   $centerY = 0.0
   $bandHeight = 0.0
   $peak = 0.0
@@ -802,6 +866,23 @@ function Apply-Calibration($cal) {
 }
 
 function Update-Position {
+  if ([DateTime]::UtcNow -ge $script:NextHeartbeat) {
+    $script:NextHeartbeat = [DateTime]::UtcNow.AddSeconds(5)
+    try { [System.IO.File]::WriteAllText($script:HeartbeatPath, [DateTime]::UtcNow.Ticks.ToString()) } catch { }
+  }
+  if ([DateTime]::UtcNow -ge $script:NextLiveness) {
+    $script:NextLiveness = [DateTime]::UtcNow.AddSeconds(1)
+    if (-not [QtsNative]::ProcessAlive($script:ServerProcHandle)) {
+      Write-Dbg "server process exited; stop"
+      Stop-Overlay
+      return
+    }
+    if (-not [QtsNative]::ProcessAlive($script:QoderProcHandle)) {
+      Write-Dbg "qoder process exited; stop"
+      Stop-Overlay
+      return
+    }
+  }
   try { Complete-StatsFetch } catch { }
   if ($script:QoderHwnd -eq [IntPtr]::Zero -or -not [QtsNative]::IsWindow($script:QoderHwnd)) {
     $newHwnd = [QtsNative]::FindQoderWindow()
@@ -812,6 +893,10 @@ function Update-Position {
       Write-Dbg "qoder window found hwnd=$newHwnd"
       $script:CalibNext = [DateTime]::MinValue
       $script:FooterDetected = $false
+      $script:LastPosKey = ""
+      $script:NeedTopmost = $true
+      if ($script:QoderProcHandle -ne [IntPtr]::Zero) { [void][QtsNative]::CloseHandle($script:QoderProcHandle) }
+      $script:QoderProcHandle = [QtsNative]::OpenProcess(0x1000, $false, [QtsNative]::WindowPid($newHwnd))
     }
   }
   if ($script:QoderHwnd -eq [IntPtr]::Zero) {
@@ -834,6 +919,12 @@ function Update-Position {
     $script:WasForeground = $false
     Hide-Overlay
     return
+  }
+  # 本地存储写入（含切换任务的路由更新）立即拉一次，避免静默探活期切换任务最长等 15 秒
+  $routeStamp = Get-RouteStamp
+  if ($routeStamp -ne $script:RouteStamp) {
+    $script:RouteStamp = $routeStamp
+    if ($script:HasStats) { Refresh-Stats }
   }
   if ($script:FailCount -ge 2) { return }
   if ($script:OverlayHwnd -eq [IntPtr]::Zero) { return }
@@ -859,13 +950,18 @@ function Update-Position {
   if ($oW + [int](16 * $scale) -gt $qW) { Hide-Overlay; return }
   $x = $qr.Left + [int](($qW - $oW) / 2)
   $y = $qr.Bottom - [int]($script:RowCenterDip * $scale) - [int]($oH / 2)
-  $flags = 0x0001 -bor 0x0010  # SWP_NOSIZE | SWP_NOACTIVATE，并置顶（不依赖跨进程 Owner）
-  [void][QtsNative]::SetWindowPos($script:OverlayHwnd, [IntPtr](-1), $x, $y, 0, 0, $flags)
+  $posKey = "$x,$y"
+  if ($posKey -ne $script:LastPosKey -or $script:NeedTopmost) {
+    $flags = 0x0001 -bor 0x0010  # SWP_NOSIZE | SWP_NOACTIVATE，并置顶（不依赖跨进程 Owner）
+    [void][QtsNative]::SetWindowPos($script:OverlayHwnd, [IntPtr](-1), $x, $y, 0, 0, $flags)
+    $script:LastPosKey = $posKey
+    $script:NeedTopmost = $false
+  }
 
   # 通过页脚像素校准判断当前是否处于会话页面（替代跨进程 UIA 标题查询）
   if ([DateTime]::Now -ge $script:CalibNext -and -not $script:TipShown) {
     $cal = $null
-    try { $cal = Get-FooterCalibration } catch {
+    try { $cal = Get-FooterCalibration $script:OverlayHwnd } catch {
       $cal = $null
       if ($script:CalibLogs -lt 6) { $script:CalibLogs++; Write-Dbg "calib error: $($_.Exception.Message)" }
     }
@@ -981,6 +1077,7 @@ function Stop-Timers {
 }
 function Stop-Overlay {
   Stop-Timers
+  try { [System.IO.File]::Delete($script:HeartbeatPath) } catch { }
   try { $tipWin.Close() } catch { }
   try { $win.Close() } catch { }
   try { [System.Windows.Threading.Dispatcher]::CurrentDispatcher.InvokeShutdown() } catch { }
@@ -999,6 +1096,7 @@ $win.Add_SourceInitialized({
     Write-Dbg "initial qoder hwnd=$($script:QoderHwnd)"
     if ($script:QoderHwnd -ne [IntPtr]::Zero) {
       $script:WasForeground = ([QtsNative]::GetForegroundWindow() -eq $script:QoderHwnd)
+      $script:QoderProcHandle = [QtsNative]::OpenProcess(0x1000, $false, [QtsNative]::WindowPid($script:QoderHwnd))
     }
     Apply-Appearance "dark" 0.0
 
@@ -1037,6 +1135,44 @@ $win.Add_Closed({
   Stop-Timers
   try { [void]$mutex.ReleaseMutex() } catch { }
 })
+
+# ---------- 启动闸门：等 Qoder 主程序加载完成后再显示叠加条 ----------
+# 条件：主窗口可见、消息泵未挂起、在前台、进程启动 >=10 秒、原生页脚已渲染
+# （连续两次像素探测位置一致）。闸门期间不启动定时器、不发 HTTP，仅每秒轻量探测，
+# 避免与主程序启动阶段争抢 CPU/消息泵。超时退出后由服务端巡检补拉起。
+$gatePrev = $null
+$gateReady = $false
+for ($g = 0; $g -lt 120 -and -not $gateReady; $g++) {
+  Start-Sleep -Milliseconds 1000
+  if (($g % 5) -eq 0) {
+    try { [System.IO.File]::WriteAllText($script:HeartbeatPath, [DateTime]::UtcNow.Ticks.ToString()) } catch { }
+  }
+  $h = [QtsNative]::FindQoderWindow()
+  if ($h -eq [IntPtr]::Zero) { $gatePrev = $null; continue }
+  if ([QtsNative]::IsIconic($h) -or -not [QtsNative]::IsWindowVisible($h)) { $gatePrev = $null; continue }
+  if ([QtsNative]::IsHungAppWindow($h)) { $gatePrev = $null; continue }
+  if ([QtsNative]::GetForegroundWindow() -ne $h) { $gatePrev = $null; continue }
+  try {
+    $uptime = ((Get-Date) - [System.Diagnostics.Process]::GetProcessById([int][QtsNative]::WindowPid($h)).StartTime).TotalSeconds
+    if ($uptime -lt 10) { $gatePrev = $null; continue }
+  } catch {
+    $gatePrev = $null; continue
+  }
+  $script:QoderHwnd = $h
+  $cal = $null
+  try { $cal = Get-FooterCalibration ([IntPtr]::Zero) } catch { }
+  if ($cal -eq $null) { $gatePrev = $null; continue }
+  if ($gatePrev -ne $null -and [Math]::Abs($cal.RowCenterDip - $gatePrev.RowCenterDip) -le 1.5) {
+    $gateReady = $true
+  } else {
+    $gatePrev = $cal
+  }
+}
+if (-not $gateReady) {
+  Write-Dbg "startup gate: qoder not ready within 120s; exit"
+  exit 0
+}
+Write-Dbg "startup gate: qoder ready"
 
 $win.Show()
 $win.Visibility = [System.Windows.Visibility]::Hidden

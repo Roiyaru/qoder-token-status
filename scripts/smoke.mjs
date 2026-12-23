@@ -19,6 +19,7 @@ import {
   resolveOverlay,
 } from "../server/adapters.mjs";
 import { evaluateRefreshState, resolveRefreshConfig, statsSignature } from "../server/refresh-policy.mjs";
+import { parseTranscriptFile, parseTranscriptText } from "../server/stats.mjs";
 import { resolveOverlayLaunch } from "../server/overlay.mjs";
 
 const serverPath = fileURLToPath(new URL("../server/index.mjs", import.meta.url));
@@ -209,7 +210,7 @@ for (const rel of runtimeFiles) {
   assert.equal(linuxOk.forwardCompatible, false);
   assert.deepEqual(linuxOk.details, { python: "3.12.7", gtk: "3.24.41", cairo: "1.18.0", gi: "3.50.0" });
   assert.ok(linuxOk.args[0].endsWith("overlay.linux.py"));
-  assert.deepEqual(linuxOk.args.slice(1), ["--port", "47823", "--log", "/tmp/overlay.log"]);
+  assert.deepEqual(linuxOk.args.slice(1), ["--port", "47823", "--parent-pid", String(process.pid), "--log", "/tmp/overlay.log"]);
 
   const linuxFuture = linuxResolve({ ok: true, python: "3.16.0", gtk: "3.26.0", cairo: "1.20.0" });
   assert.equal(linuxFuture.ok, true);
@@ -284,6 +285,42 @@ for (const rel of runtimeFiles) {
   assert.equal(detectNodeRuntime({ node: "18.20.0" }).ok, false);
   assert.equal(detectNodeRuntime({ node: "22.11.0" }).ok, true);
   assert.equal(detectNodeRuntime({ node: "27.0.0" }).forwardCompatible, true);
+}
+
+// 增量转录解析：追加后重扫结果必须与整文件解析完全一致（含不完整尾行与截断回退）。
+{
+  const dir = await mkdtemp(join(tmpdir(), "token-status-scan-"));
+  const file = join(dir, "sess-scan.jsonl");
+  const line = (entry) => JSON.stringify(entry) + "\n";
+  const head = line({ type: "runtime-config", contextWindow: 100000, model: "deepseek-v4", reasoningEffort: "high" });
+  const turn1 =
+    line({ type: "user", uuid: "u1", timestamp: "2026-12-23T09:00:00.000Z", message: { content: [{ type: "text", text: "第一轮提问" }] } }) +
+    line({ type: "assistant", uuid: "a1", parentUuid: "u1", timestamp: "2026-12-23T09:00:02.000Z", message: { content: [{ type: "text", text: "回答一" }], stop_reason: "end_turn", usage: { input_tokens: 100, cache_read_input_tokens: 900, cache_creation_input_tokens: 0, output_tokens: 50 } } });
+  const turn2 =
+    line({ type: "user", uuid: "u2", timestamp: "2026-12-23T09:01:00.000Z", message: { content: [{ type: "text", text: "第二轮提问 hello world" }] } }) +
+    line({ type: "assistant", uuid: "a2", parentUuid: "u2", timestamp: "2026-12-23T09:01:01.000Z", message: { content: [{ type: "tool_use", name: "Read", input: { path: "x" } }] } }) +
+    line({ type: "assistant", uuid: "a3", parentUuid: "a2", timestamp: "2026-12-23T09:01:03.000Z", message: { content: [{ type: "text", text: "回答二" }], stop_reason: "end_turn", usage: { input_tokens: 200, cache_read_input_tokens: 1800, cache_creation_input_tokens: 0, output_tokens: 80 } } });
+
+  await writeFile(file, head + turn1, "utf8");
+  assert.deepEqual(parseTranscriptFile(file), parseTranscriptText(head + turn1), "first full scan matches text parse");
+
+  await writeFile(file, head + turn1 + turn2, "utf8");
+  assert.deepEqual(parseTranscriptFile(file), parseTranscriptText(head + turn1 + turn2), "incremental append matches full text parse");
+
+  // 不完整尾行：沿用上次结果，补全后与整文件解析一致
+  await writeFile(file, head + turn1 + turn2 + '{"type":"user","uuid":"u3","mess', "utf8");
+  assert.deepEqual(parseTranscriptFile(file), parseTranscriptText(head + turn1 + turn2), "partial trailing line keeps last snapshot");
+  await writeFile(file, head + turn1 + turn2 + line({ type: "user", uuid: "u3", timestamp: "2026-12-23T09:02:00.000Z", message: { content: [{ type: "text", text: "第三轮" }] } }), "utf8");
+  assert.deepEqual(
+    parseTranscriptFile(file),
+    parseTranscriptText(head + turn1 + turn2 + line({ type: "user", uuid: "u3", timestamp: "2026-12-23T09:02:00.000Z", message: { content: [{ type: "text", text: "第三轮" }] } })),
+    "completed trailing line parsed incrementally",
+  );
+
+  // 截断重写：回退全量解析
+  await writeFile(file, head + turn2, "utf8");
+  assert.deepEqual(parseTranscriptFile(file), parseTranscriptText(head + turn2), "rewritten file falls back to full parse");
+  await rm(dir, { recursive: true, force: true });
 }
 
 // 刷新策略：页面合计数按分钟；叠加条实时 3 秒；任务静默 30 秒停止实时刷新仅 15 秒探活；
@@ -554,6 +591,20 @@ try {
   const byTitle = await fetch(`http://127.0.0.1:${httpPort}/stats?title=${encodeURIComponent("演示会话")}`);
   assert.equal(byTitle.status, 200);
   assert.equal((await byTitle.json()).sessionId, sessionId, "title lookup falls back to the latest active session without an app database");
+
+  // 无参 /stats：优先返回渲染进程 lastRoute.v1 指向的正在查看会话；首页/草稿路由回退最近活跃会话
+  const lsDir = join(appDataDir, "Local Storage", "leveldb");
+  await mkdir(lsDir, { recursive: true });
+  const routeValue = (route) => Buffer.concat([Buffer.from("lastRoute.v1"), Buffer.from([1]), Buffer.from(route)]);
+  await writeFile(join(lsDir, "000001.log"), routeValue(`#/chat/${oldSessionId}?surface=conversation`));
+  assert.equal((await (await fetch(`http://127.0.0.1:${httpPort}/stats`)).json()).sessionId, oldSessionId, "overlay follows the viewed session route");
+  await writeFile(
+    join(lsDir, "000002.ldb"),
+    Buffer.concat([Buffer.from("lastRoute.v1"), Buffer.from([0]), Buffer.from(`#/chat/${oldSessionId}?surface=conversation`, "utf16le")]),
+  );
+  assert.equal((await (await fetch(`http://127.0.0.1:${httpPort}/stats`)).json()).sessionId, oldSessionId, "UTF-16 encoded route is decoded");
+  await writeFile(join(lsDir, "000003.log"), routeValue(`#/?draft=72763b66-7457-4eec-9431-c0101d4b6261`));
+  assert.equal((await (await fetch(`http://127.0.0.1:${httpPort}/stats`)).json()).sessionId, sessionId, "draft route falls back to the latest active session");
 
   assert.equal((await call("tools/call", { name: "open_token_status", arguments: { unexpected: true } })).result.isError, true);
   assert.equal((await call("tools/call", { name: "token_status_snapshot", arguments: { sessionId: "../evil" } })).result.isError, true);

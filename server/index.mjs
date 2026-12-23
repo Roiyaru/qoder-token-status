@@ -4,12 +4,12 @@
 
 import { readFile } from "node:fs/promises";
 import http from "node:http";
-import { getSessionStats, findSessionIdByTitle, listProjectSessions, getProjectStats, detectInterfaceLanguage } from "./stats.mjs";
-import { startOverlay } from "./overlay.mjs";
+import { getSessionStats, findSessionIdByTitle, findSessionFile, readViewedSessionId, listProjectSessions, getProjectStats, detectInterfaceLanguage } from "./stats.mjs";
+import { superviseOverlay } from "./overlay.mjs";
 
 const RESOURCE_INLINE = "ui://qoder-token-status/status.html";
 const RESOURCE_VIEW = "ui://qoder-token-status/panel.html";
-const SERVER_INFO = { name: "qoder-token-status", version: "0.6.1" };
+const SERVER_INFO = { name: "qoder-token-status", version: "0.6.2" };
 
 const SESSION_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
 const LOCAL_HTTP_PORT = Number(process.env.QODER_TOKEN_STATUS_PORT) || 47821;
@@ -324,9 +324,10 @@ process.stdin.on("data", (chunk) => {
 });
 
 // Localhost-only endpoint for the main-window overlay (no CORS headers, so web
-// pages in the renderer cannot read responses). Serves the most recently active
-// session when no sessionId is given. Falls back to the next few ports when an
-// older plugin server instance still holds the default one.
+// pages in the renderer cannot read responses). Without a sessionId it serves
+// the session the user is currently viewing (renderer lastRoute.v1), falling
+// back to the most recently active session. Falls back to the next few ports
+// when an older plugin server instance still holds the default one.
 function startLocalServer() {
   return new Promise((resolve) => {
     const server = http.createServer(async (req, res) => {
@@ -346,9 +347,15 @@ function startLocalServer() {
             const title = url.searchParams.get("title");
             if (title) sessionId = await findSessionIdByTitle(title);
           }
+          // 无参请求（叠加条）：优先返回正在查看的会话（渲染进程 lastRoute.v1），
+          // 路由指向首页/草稿/无转录时回退到最近活跃会话。
+          if (!sessionId) {
+            const viewed = readViewedSessionId();
+            if (viewed && findSessionFile(viewed)) sessionId = viewed;
+          }
           const stats = await getSessionStats(sessionId);
           res.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
-          res.end(JSON.stringify(stats));
+          res.end(JSON.stringify({ ...stats, serverVersion: SERVER_INFO.version }));
           return;
         }
         res.writeHead(404);
@@ -379,5 +386,37 @@ function startLocalServer() {
 }
 
 const localServer = await startLocalServer();
-if (localServer && OVERLAY_ENABLED) startOverlay({ port: localServer.port });
+if (localServer && OVERLAY_ENABLED) {
+  // Qoder 启动保护：等待主程序完成加载后再拉起叠加条进程，避免启动瞬间争抢资源。
+  const overlayDelayMs = Math.max(0, Number(process.env.QODER_TOKEN_STATUS_STARTUP_DELAY_MS ?? 6000) || 0);
+  const overlayTimer = setTimeout(() => {
+    superviseOverlay({ port: localServer.port });
+  }, overlayDelayMs);
+  overlayTimer.unref();
+}
+
+// 硬生命周期：Qoder 关闭（stdin 断开 / 父进程退出 / 终止信号）时立即退出并结束叠加条。
+let shuttingDown = false;
+function shutdown() {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  process.exit(0);
+}
+process.stdin.on("end", shutdown);
+process.stdin.on("close", shutdown);
+process.stdout.on("error", shutdown);
+process.on("SIGTERM", shutdown);
+process.on("SIGINT", shutdown);
+process.on("SIGHUP", shutdown);
+const parentPid = Number(process.ppid) || 0;
+if (parentPid > 0) {
+  const parentWatch = setInterval(() => {
+    try {
+      process.kill(parentPid, 0);
+    } catch {
+      shutdown();
+    }
+  }, 2000);
+  parentWatch.unref();
+}
 

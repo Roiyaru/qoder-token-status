@@ -234,6 +234,8 @@ const windowsPwshAdapter = {
         path.join(ctx.overlayDir, "overlay.ps1"),
         "-Port",
         String(ctx.port),
+        "-ServerPid",
+        String(ctx.serverPid),
         "-LogPath",
         ctx.logPath,
       ],
@@ -370,7 +372,7 @@ const linuxGtk3Adapter = {
   buildLaunch(ctx, detection) {
     return {
       command: detection.command,
-      args: [path.join(ctx.overlayDir, "overlay.linux.py"), "--port", String(ctx.port), "--log", ctx.logPath],
+      args: [path.join(ctx.overlayDir, "overlay.linux.py"), "--port", String(ctx.port), "--parent-pid", String(ctx.serverPid), "--log", ctx.logPath],
     };
   },
 };
@@ -385,7 +387,7 @@ export function resolveOverlay(options = {}) {
   const port = Number(options.port) || 47821;
   const logPath = options.logPath || "";
   const overlayDir = options.overlayDir || DEFAULT_OVERLAY_DIR;
-  const ctx = { platform, env, port, logPath, overlayDir };
+  const ctx = { platform, env, port, logPath, overlayDir, serverPid: options.serverPid || process.pid };
   ctx.probe = options.probe || createDefaultProbe(ctx);
   const attempts = [];
   const candidates = registry.filter((adapter) => adapter.platform === platform);

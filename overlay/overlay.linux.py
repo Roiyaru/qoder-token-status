@@ -25,6 +25,7 @@ import os
 import re
 import signal
 import sys
+import tempfile
 import time
 import urllib.parse
 import urllib.request
@@ -33,6 +34,15 @@ BASE_BAR_HEIGHT = 22
 BASE_ICON_SIZE = 14
 BASE_RING_SIZE = 16
 BASE_GAP_ICON = 5
+HEARTBEAT_PATH = os.path.join(tempfile.gettempdir(), "qoder-token-status-overlay.hb")
+
+
+def write_heartbeat():
+    try:
+        with open(HEARTBEAT_PATH, "w") as fh:
+            fh.write(str(time.time()))
+    except Exception:
+        pass
 BASE_GAP_SEG = 22
 BASE_FONT_PT = 10
 BASE_TIP_FONT_PT = 9
@@ -57,6 +67,7 @@ def parse_args():
     parser = argparse.ArgumentParser(add_help=False)
     parser.add_argument("--port", type=int, default=47821)
     parser.add_argument("--log", default="")
+    parser.add_argument("--parent-pid", type=int, default=0)
     args, _ = parser.parse_known_args()
     return vars(args)
 
@@ -509,6 +520,7 @@ def analyze_footer_rows(rows, scale=1.0):
 # ---------- GTK 3 + cairo + Pango ----------
 def main():
     port = ARGS["port"]
+    parent_pid = ARGS["parent_pid"]
     stats_url = "http://127.0.0.1:%d/stats" % port
     refresh_ms = int(env_number("QODER_TOKEN_STATUS_REFRESH_MS", 3000, 1000, 60000))
     idle_stop_ms = int(env_number("QODER_TOKEN_STATUS_IDLE_MS", 30000, 5000, 600000))
@@ -1276,6 +1288,10 @@ def main():
         log("overlay stop: %s" % reason)
         cancel_stats()
         try:
+            os.remove(HEARTBEAT_PATH)
+        except Exception:
+            pass
+        try:
             tip_win.hide()
             win.hide()
         except Exception:
@@ -1357,6 +1373,16 @@ def main():
     def tick_track():
         if state["stopped"]:
             return True
+        if parent_pid:
+            try:
+                os.kill(parent_pid, 0)
+            except OSError:
+                stop_overlay("parent server exited")
+                return True
+        now_mono = time.monotonic()
+        if now_mono >= state.get("next_hb", 0):
+            state["next_hb"] = now_mono + 5
+            write_heartbeat()
         qoder = x11.find_qoder()
         if qoder is None:
             state["qoder"] = None
@@ -1447,6 +1473,18 @@ def main():
             "fixed-env" if has_bottom_offset_env else ("auto" if calib_enabled else "off"),
         )
     )
+    # 启动闸门：等 Qoder 主窗口出现并带标题（UI 已加载）再启动定时器，避免与主程序启动争抢资源
+    gate_ready = False
+    for _ in range(120):
+        probe = x11.find_qoder()
+        if probe and probe.get("title"):
+            gate_ready = True
+            break
+        write_heartbeat()
+        time.sleep(1)
+    if not gate_ready:
+        log("startup gate: qoder not ready within 120s; exit")
+        return 0
     GLib.timeout_add(500, tick_track)
     GLib.timeout_add(100, tick_hover)
     tick_track()

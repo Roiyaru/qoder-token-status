@@ -14,6 +14,30 @@ export function overlayLogPath() {
   return path.join(os.tmpdir(), "qoder-token-status-overlay.log");
 }
 
+// 叠加条每 5 秒写一次心跳；服务据此判断是否已有存活实例，
+// 心跳丢失（崩溃/旧实例退出/版本握手退出）后自动补拉起，避免单次启动错过互斥量窗口后永久丢失。
+export function overlayHeartbeatPath() {
+  return path.join(os.tmpdir(), "qoder-token-status-overlay.hb");
+}
+
+export function overlayAlive(maxAgeMs = 30000) {
+  try {
+    return Date.now() - fs.statSync(overlayHeartbeatPath()).mtimeMs < maxAgeMs;
+  } catch {
+    return false;
+  }
+}
+
+export function superviseOverlay(options = {}) {
+  const tick = () => {
+    if (!overlayAlive()) startOverlay(options);
+  };
+  tick();
+  const timer = setInterval(tick, 20000);
+  timer.unref();
+  return timer;
+}
+
 export function appendOverlayLog(line, logPath = overlayLogPath()) {
   try {
     if (fs.existsSync(logPath) && fs.statSync(logPath).size > 256 * 1024) fs.truncateSync(logPath, 0);
@@ -70,6 +94,15 @@ export function startOverlay(options = {}) {
     );
     child.on("error", (error) => appendOverlayLog(`spawn error: ${error?.message ?? error}`, logPath));
     child.on("exit", (code, signal) => appendOverlayLog(`overlay exited code=${code} signal=${signal}`, logPath));
+    // 硬生命周期绑定：服务进程退出（含随 Qoder 关闭）时立即结束叠加条；
+    // 崩溃等不走 exit 钩子的情况由叠加条侧的父进程句柄监视兜底。
+    process.once("exit", () => {
+      try {
+        child.kill();
+      } catch {
+        // already gone
+      }
+    });
     child.unref();
     return true;
   } catch (error) {
