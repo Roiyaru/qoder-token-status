@@ -1,6 +1,6 @@
 {
   "name": "qoder-token-status",
-  "version": "0.6.5",
+  "version": "0.6.6",
   "private": true,
   "type": "module",
   "engines": {
@@ -10,6 +10,7 @@
     "start": "node server/index.mjs",
     "check": "node --check server/index.mjs && node --check server/stats.mjs && node --check server/overlay.mjs && node --check server/adapters.mjs && node --check server/refresh-policy.mjs && node --check app/status.js && node --check scripts/smoke.mjs && node --check overlay/overlay.macos.js",
     "smoke": "node scripts/smoke.mjs",
+    "test:footer-gap": "node scripts/footer-gap-test.mjs",
     "package": "node scripts/package.mjs"
   }
 }

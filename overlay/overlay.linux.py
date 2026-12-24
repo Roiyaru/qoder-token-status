@@ -445,7 +445,7 @@ class X11:
                     b = ((raw & blue_mask) >> b_shift) * 255 // b_max
                     line_vals.append((r * 30 + g * 59 + b * 11) // 100)
                 rows.append(line_vals)
-            return rows
+            return rows, cols
         except Exception:
             return None
         finally:
@@ -458,14 +458,16 @@ class X11:
                 pass
 
 
-def analyze_footer_rows(rows, scale=1.0):
+def analyze_footer_rows(rows, cols, scale=1.0, mid_x=0, strip_width=0):
     # Mirrors the Windows pixel calibration: locate the nearest content band above
-    # the window bottom and derive its center offset and glyph-band height.
+    # the window bottom, derive its center offset and glyph-band height, then find
+    # the horizontal gap between the last text cluster left of the window center
+    # and the first one right of it (the overlay anchor).
     if not rows or len(rows) < 8:
         return None
     height = len(rows)
-    cols = len(rows[0])
-    if cols < 8:
+    count_cols = len(rows[0])
+    if count_cols < 8 or count_cols != len(cols):
         return None
     flat = sorted(value for row in rows for value in row)
     background = flat[len(flat) // 2]
@@ -478,13 +480,14 @@ def analyze_footer_rows(rows, scale=1.0):
             max_score = count
     if max_score < 6:
         return None
-    strong = max(3.0, cols * 0.025)
-    low = max(1.5, cols * 0.006)
-    min_peak = max(8.0, cols * 0.08)
+    strong = max(3.0, count_cols * 0.025)
+    low = max(1.5, count_cols * 0.006)
+    min_peak = max(8.0, count_cols * 0.02)
     best_offset = 1e12
     best_center = -1.0
     best_height = 0.0
     best_peak = 0.0
+    best_lo = best_hi = 0
     y_hi = height - 1
     while y_hi >= 0:
         if scores[y_hi] < strong:
@@ -511,10 +514,53 @@ def analyze_footer_rows(rows, scale=1.0):
                     best_center = center
                     best_height = band_height
                     best_peak = peak
+                    best_lo, best_hi = e_lo, e_hi
         y_hi = y_lo - 1
     if best_center < 0:
         return None
-    return {"center_y": best_center, "band_height": best_height, "peak": best_peak}
+    # 列占用：内容带任一行出现文字像素即视为占用；间距小于 merge_gap 的占用段并入同一簇。
+    # 间距阈值介于词内间隔（约 20 DIP）与原生页脚左右簇到叠加条的留白之间。
+    merge_gap = int(round(32.0 * scale))
+    max_span = int(round(320.0 * scale))
+    occ = [any(abs(rows[yy][c] - background) > 26 for yy in range(best_lo, best_hi + 1)) for c in range(count_cols)]
+    best_l = -1
+    best_r = -1
+    i0 = 0
+    while i0 < count_cols:
+        while i0 < count_cols and not occ[i0]:
+            i0 += 1
+        if i0 >= count_cols:
+            break
+        i1 = i0
+        while i1 + 1 < count_cols:
+            j = i1 + 1
+            while j < count_cols and not occ[j]:
+                j += 1
+            if j >= count_cols or cols[j] - cols[i1] > merge_gap:
+                break
+            i1 = j
+        c_l, c_r = cols[i0], cols[i1]
+        if c_r < mid_x:
+            if c_r > best_l:
+                best_l = c_r
+        elif c_l > mid_x:
+            if best_r < 0 or c_l < best_r:
+                best_r = c_l
+        else:
+            # 跨过窗口中线的簇：窄的视为左侧簇（长工作区名），宽的是整段居中文字
+            if c_r - c_l > max_span:
+                return None
+            best_l = c_r
+        i0 = i1 + 1
+    if best_l < 0:
+        return None
+    return {
+        "center_y": best_center,
+        "band_height": best_height,
+        "peak": best_peak,
+        "gap_l": best_l,
+        "gap_r": best_r if best_r >= 0 else strip_width,
+    }
 
 
 # ---------- GTK 3 + cairo + Pango ----------
@@ -669,6 +715,9 @@ def main():
         "base_scale": base_scale,
         "ui_scale": base_scale,
         "row_offset": bottom_offset if has_bottom_offset_env else None,
+        "gap_left": None,
+        "gap_right": None,
+        "footer_ok": True,
         "font_pt": BASE_FONT_PT * base_scale,
         "tip_font_pt": BASE_TIP_FONT_PT * base_scale,
         "tip_radius": 6.0 * base_scale,
@@ -1082,7 +1131,7 @@ def main():
         if qoder is None:
             hide_overlay()
             return
-        if not state["has_stats"] or state["fail_count"] >= 2 or not state["qoder_active"]:
+        if not state["has_stats"] or state["fail_count"] >= 2 or not state["qoder_active"] or not state["footer_ok"]:
             hide_overlay()
             return
         available = qoder["width"] - 16
@@ -1110,6 +1159,8 @@ def main():
             hide_overlay()
             return
         ox = int(round(qoder["x"] + (qoder["width"] - bar_w) / 2.0))
+        if state["gap_left"] is not None and state["gap_right"] - state["gap_left"] >= bar_w:
+            ox = int(round((state["gap_left"] + state["gap_right"]) / 2.0 - bar_w / 2.0))
         oy = int(round(qoder["y"] + qoder["height"] - effective_row_offset() - bar_h / 2.0))
         frame_key = "%d,%d,%d,%d" % (ox, oy, bar_w, int(round(bar_h)))
         if frame_key != state["last_frame_key"]:
@@ -1131,25 +1182,29 @@ def main():
     calib_geom_key = ""
 
     def footer_calibration(qoder, scale):
-        frame = state.get("frame")
-        if not frame:
-            return None
+        bar_w = state["bar_w"]
         strip_bottom = 8.0
         strip_height = 84.0
         y0 = int(qoder["y"] + qoder["height"] - (strip_bottom + strip_height) * scale)
         y1 = int(qoder["y"] + qoder["height"] - strip_bottom * scale)
-        x0 = max(qoder["x"] + 4, frame["x"] - int(520 * scale))
-        x1 = min(qoder["x"] + qoder["width"] - 4, frame["x"] + frame["w"] + int(520 * scale))
+        mid_x = qoder["x"] + qoder["width"] / 2.0
+        # 以窗口中线为中心截取条带；右侧裁掉角落区域（帮助按钮与页脚文字行纵向重叠）
+        x0 = int(max(qoder["x"] + 4, mid_x - 520 * scale))
+        x1 = int(min(qoder["x"] + qoder["width"] - 4 - 96 * scale, mid_x + 520 * scale))
         width = x1 - x0
         height = y1 - y0
         if width < int(140 * scale) or height < int(24 * scale):
             return None
-        exclude_x0 = frame["x"] - int(10 * scale)
-        exclude_x1 = frame["x"] + frame["w"] + int(10 * scale)
-        rows = x11.capture_luminance(x0, y0, width, height, 4, exclude_x0, exclude_x1)
-        if not rows:
+        frame = state.get("frame")
+        exclude_x0 = exclude_x1 = None
+        if state["visible"] and frame:
+            exclude_x0 = frame["x"] - int(8 * scale)
+            exclude_x1 = frame["x"] + frame["w"] + int(8 * scale)
+        captured = x11.capture_luminance(x0, y0, width, height, 4, exclude_x0, exclude_x1)
+        if not captured:
             return None
-        result = analyze_footer_rows(rows, scale)
+        rows, cols = captured
+        result = analyze_footer_rows(rows, cols, scale, int(mid_x - x0), width)
         if not result:
             return None
         center_offset_px = (strip_bottom + strip_height) * scale - result["center_y"]
@@ -1159,15 +1214,29 @@ def main():
             return None
         if height_dip < 9 or height_dip > 19.5:
             return None
+        # 空隙须容下整条叠加条并两侧各留 16 DIP；叠加条自身遮出的假空隙（两侧仅 8 DIP）在此被排除
+        gap_w = result["gap_r"] - result["gap_l"]
+        if gap_w < bar_w + int(32 * scale):
+            return None
         quantized = round(height_dip * 2.0) / 2.0
         factor = clamp_scale(quantized / 13.0)
-        return {"row_center": center_offset_px, "font_factor": factor, "band": height_dip, "peak": result["peak"]}
+        return {
+            "row_center": center_offset_px,
+            "font_factor": factor,
+            "band": height_dip,
+            "peak": result["peak"],
+            "gap_left": x0 + result["gap_l"],
+            "gap_right": x0 + result["gap_r"],
+        }
 
     def maybe_calibrate():
         nonlocal calib_next_at, calib_pending, calib_logs, calib_failures, calib_enabled, calib_geom_key
-        if not calib_enabled or state["stopped"]:
+        if state["stopped"]:
             return
-        if not state["visible"] or not state["qoder_active"] or state["qoder"] is None or state["tip_shown"]:
+        if not calib_enabled:
+            state["footer_ok"] = True
+            return
+        if not state["qoder_active"] or state["qoder"] is None or state["tip_shown"]:
             return
         now = time.monotonic()
         if now < calib_next_at:
@@ -1179,6 +1248,8 @@ def main():
             calib_geom_key = geom_key
             calib_next_at = 0.0
             calib_pending = None
+            state["gap_left"] = None
+            state["gap_right"] = None
         calibration = None
         try:
             calibration = footer_calibration(qoder, scale)
@@ -1189,17 +1260,27 @@ def main():
                 log("calib error: %s" % error)
             if calib_failures >= 5:
                 calib_enabled = False
+                state["footer_ok"] = True
                 log("calibration disabled after repeated failures")
         if calibration is None:
+            # 非会话页面（页脚行缺失或中部被整段文字占据）或瞬时干扰：隐藏，稍后重测
+            state["footer_ok"] = False
             calib_pending = None
             calib_next_at = now + 4.0
             return
         calib_failures = 0
+        state["footer_ok"] = True
+        # 横向空隙随侧栏开合、窗口宽度与文字宽度变化，直接应用，不参与一致性过滤
+        state["gap_left"] = calibration["gap_left"]
+        state["gap_right"] = calibration["gap_right"]
         if calib_logs < 3:
             calib_logs += 1
             log(
-                "calib detected: rowCenter=%.1fpx band=%.1fpx fontFactor=%.2f peak=%.0f"
-                % (calibration["row_center"], calibration["band"], calibration["font_factor"], calibration["peak"])
+                "calib detected: rowCenter=%.1fpx band=%.1fpx fontFactor=%.2f peak=%.0f gap=%.0f-%.0f"
+                % (
+                    calibration["row_center"], calibration["band"], calibration["font_factor"], calibration["peak"],
+                    calibration["gap_left"], calibration["gap_right"],
+                )
             )
         near = (
             state["row_offset"] is not None
@@ -1208,7 +1289,7 @@ def main():
         )
         if near:
             calib_pending = None
-            calib_next_at = now + 15.0
+            calib_next_at = now + 5.0
             return
         if (
             calib_pending is not None
@@ -1224,7 +1305,7 @@ def main():
                     refresh_layout(state["view"])
             log("calibrated: rowOffset=%.1fpx fontScale=%.2f" % (state["row_offset"], state["base_scale"]))
             calib_pending = None
-            calib_next_at = now + 15.0
+            calib_next_at = now + 5.0
         else:
             calib_pending = calibration
             calib_next_at = now + 1.5
@@ -1415,8 +1496,8 @@ def main():
             schedule_stats(state["idle_probe_ms"] if state["idle"] else state["refresh_ms"])
         elif stats_source_id is None:
             schedule_stats(state["idle_probe_ms"] if state["idle"] else state["refresh_ms"])
-        apply_position()
         maybe_calibrate()
+        apply_position()
         return True
 
     def tick_hover():

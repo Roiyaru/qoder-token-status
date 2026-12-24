@@ -406,8 +406,9 @@ for (const rel of runtimeFiles) {
     "for y in range(36, 48):",
     "    for x in range(0, 200, 10):",
     "        rows[y][x] = 120",
-    "res = mod.analyze_footer_rows(rows, 1.0)",
-    "print(json.dumps({'ok': bool(res), 'center': None if not res else res['center_y'], 'height': None if not res else res['band_height']}))",
+    "cols = list(range(200))",
+    "res = mod.analyze_footer_rows(rows, cols, 1.0, 100, 200)",
+    "print(json.dumps({'ok': bool(res), 'center': None if not res else res['center_y'], 'height': None if not res else res['band_height'], 'gap': None if not res else [res['gap_l'], res['gap_r']]}))",
   ].join("\n");
   let verified = false;
   for (const python of ["python3", "python"]) {

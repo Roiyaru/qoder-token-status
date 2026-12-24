@@ -11,7 +11,7 @@
 [![安装插件 · Qoder 官方插件市场](https://img.shields.io/badge/Qoder%20Marketplace-Install%20Plugin-2ea44f?style=for-the-badge)](https://qoder.cn/marketplace/plugin?id=f8cfcb0c-9023-4fc5-b432-c9c0583ea684)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-0.6.5-blue.svg)](dist/qoder-token-status-0.6.5.zip)
+[![Version](https://img.shields.io/badge/version-0.6.6-blue.svg)](dist/qoder-token-status-0.6.6.zip)
 [![Platform](https://img.shields.io/badge/Qoder%20CN-Desktop%20%C2%B7%20Windows%20%C2%B7%20macOS%20%C2%B7%20Linux-lightgrey.svg)](#兼容性与已知限制)
 [![Local only](https://img.shields.io/badge/network-localhost%20only-success.svg)](#隐私与网络)
 
@@ -42,17 +42,17 @@
     - 透明、鼠标穿透、不抢焦点，不拦截任何点击；作为 Qoder 主窗口的附属窗口随主窗口移动/缩放，随主窗口最小化隐藏，Qoder 退出或插件禁用后自动消失。
     - 仅在正在查看具体会话时显示：初始主界面（无对话）以及设置等非会话页面自动隐藏；进入项目会话或在主界面开始任务后自动出现。
     - 实时数据每 3 秒自动刷新，无需打开任何面板；数据 30 秒无变化后停止 3 秒实时刷新并保留上次快照，仅每 15 秒探活；切换任务/会话或回到前台时立即拉取一次对应任务数据；不在运行的会话直接复用上次数据，不重复解析计算。
-    - 声明 Per-Monitor V2 DPI 感知，按系统缩放原生渲染；周期截取主窗口底部条带自动校准垂直位置与整体缩放；悬停各分段立即在其上方显示气泡说明。
+    - 声明 Per-Monitor V2 DPI 感知，按系统缩放原生渲染；周期截取主窗口底部条带自动校准垂直位置与整体缩放；横向以页脚行左侧「本地/工作区」与右侧上下文进度条之间的空隙居中（适配侧栏开合、窗口宽度与中英文文字宽度），页脚行中部被整段文字占据的非会话页面（如其他插件的页脚说明）不显示；悬停各分段立即在其上方显示气泡说明。
     - 未安装 PowerShell 7（`pwsh` 稳定版）时自动跳过叠加条并写入日志（仅提示，不阻塞 `/token-status` 与侧栏视图）；预览版（`-preview`/`-rc` 等）不会被选用。
   - **macOS 12+（理论适配，无实机验证）**：
     - 使用 macOS 自带 `osascript -l JavaScript`（JXA + Cocoa ObjC 桥接，macOS 12+ 稳定版内置，无需安装任何第三方依赖），创建透明、鼠标穿透、不抢焦点的非激活 `NSPanel`（悬浮层级、跟随所有桌面/全屏空间），停靠在 Qoder 主窗口底部中间。
-    - 通过 `CGWindowListCopyWindowInfo` 读取主窗口位置/可见性，通过 `NSWorkspace` 判断 Qoder 是否在前台；**不需要辅助功能或屏幕录制权限**。Qoder 在前台且主窗口可见时按 3 秒实时刷新回环 `/stats`（数据 30 秒无变化后停止实时刷新、保留上次快照并改为 15 秒探活）；切到其他应用或最小化时立即隐藏、停止请求并取消刷新定时器。任务/会话标题变化时立即拉取一次对应任务快照。
+    - 通过 `CGWindowListCopyWindowInfo` 读取主窗口位置/可见性，通过 `NSWorkspace` 判断 Qoder 是否在前台；**基础显示不需要辅助功能或屏幕录制权限**（像素页脚校准需要屏幕录制权限，未授权时退回固定基线与窗口居中）。Qoder 在前台且主窗口可见时按 3 秒实时刷新回环 `/stats`（数据 30 秒无变化后停止实时刷新、保留上次快照并改为 15 秒探活）；切到其他应用或最小化时立即隐藏、停止请求并取消刷新定时器。任务/会话标题变化时立即拉取一次对应任务快照。
     - 尝试读取主窗口标题并按标题匹配会话（取决于系统是否授予窗口标题读取权限）；读取不到或匹配不到时回退到最近活跃会话，不依赖标题匹配控制显示。
-    - **自适应 UI**：按系统 UI 字体相对 13pt 基线估算缩放系数（可用 `QODER_TOKEN_STATUS_FONT_SCALE` 覆盖，限制 0.78–1.5），字号、条高、图标、圆环、间距与气泡等比缩放；按实测文本宽度自适应条宽，窗口过窄时自动等比缩小（最低 0.78）并在变宽后恢复；Retina 点坐标原生清晰；页脚基线默认居中于窗口底部上方 32.5 pt（`QODER_TOKEN_STATUS_BOTTOM_OFFSET` 可在 16–64 微调），因 macOS 截屏校准需要屏幕录制权限，不采用截屏像素校准；悬停说明、深浅主题与中英文文案跟随 `/stats` 数据。
+    - **自适应 UI**：按系统 UI 字体相对 13pt 基线估算缩放系数（可用 `QODER_TOKEN_STATUS_FONT_SCALE` 覆盖，限制 0.78–1.5），字号、条高、图标、圆环、间距与气泡等比缩放；按实测文本宽度自适应条宽，窗口过窄时自动等比缩小（最低 0.78）并在变宽后恢复；Retina 点坐标原生清晰；持有屏幕录制权限时用 `CGWindowListCreateImage`（仅截取 Qoder 窗口自身）按与 Windows 相同的算法校准页脚行垂直位置，并在页脚左右内容簇之间的空隙横向居中（适配侧栏开合、窗口宽度与中英文文字宽度），非会话页面隐藏；未授权或截图不可用时退回固定基线 32.5 pt 与窗口居中（`QODER_TOKEN_STATUS_BOTTOM_OFFSET` 可在 16–64 微调，设置后固定垂直基线）；悬停说明、深浅主题与中英文文案跟随 `/stats` 数据。
   - **Linux（理论适配，无实机验证）**：
     - 仅支持 **X11 会话**。使用系统自带 `python3`（≥ 3.10）+ PyGObject（GTK ≥ 3.24）+ PangoCairo + `libX11`/`libXext`（ctypes），**不执行 pip/npm 安装、不联网**；检测到 Wayland 会话时自动跳过叠加条（Wayland 不支持全局窗口定位与输入穿透），内联卡片与侧栏视图照常可用。
     - 创建透明、无边框、不抢焦点的通知窗口，通过 X11 Shape 扩展设置空输入区实现鼠标穿透；通过 `_NET_CLIENT_LIST`、`WM_CLASS`、`_NET_WM_NAME`、`_NET_ACTIVE_WINDOW` 定位 Qoder 主窗口，在其前台可见时停靠到底部中间。
-    - **自适应 UI**：读取桌面 GTK 字体族与字号相对 10pt 基线估算缩放（可用 `QODER_TOKEN_STATUS_FONT_SCALE` 覆盖），字号、条高、图标、圆环、间距与气泡等比缩放；按实测文本宽度自适应条宽，窗口过窄时自动等比缩小（最低 0.78）并在变宽后恢复；**页脚自动校准**（`QODER_TOKEN_STATUS_LINUX_CALIBRATION=0` 可关闭）：在 Qoder 前台可见且未显示气泡时，用 X11 `XGetImage` 截取主窗口底部条带（排除叠加条自身，无需额外权限），按与 Windows 相同的内容带算法检测页脚行位置与字形带高，连续两次测量一致后更新基线偏移与整体缩放（约每 15 秒复检、几何变化立即重检，失败自动回退默认 32.5）；设置 `QODER_TOKEN_STATUS_BOTTOM_OFFSET`（16–64）可固定基线并停用自动校准；悬停说明、深浅主题与中英文文案跟随 `/stats` 数据。
+    - **自适应 UI**：读取桌面 GTK 字体族与字号相对 10pt 基线估算缩放（可用 `QODER_TOKEN_STATUS_FONT_SCALE` 覆盖），字号、条高、图标、圆环、间距与气泡等比缩放；按实测文本宽度自适应条宽，窗口过窄时自动等比缩小（最低 0.78）并在变宽后恢复；**页脚自动校准**（`QODER_TOKEN_STATUS_LINUX_CALIBRATION=0` 可关闭）：在 Qoder 前台可见且未显示气泡时，用 X11 `XGetImage` 截取主窗口底部条带（排除叠加条自身，无需额外权限），按与 Windows 相同的内容带算法检测页脚行位置与字形带高，横向以页脚行左右内容簇之间的空隙居中，页脚行中部被整段文字占据的非会话页面不显示；连续两次测量一致后更新基线偏移与整体缩放（约每 5 秒复检、几何变化立即重检，失败自动回退默认 32.5）；设置 `QODER_TOKEN_STATUS_BOTTOM_OFFSET`（16–64）可固定基线并停用自动校准；悬停说明、深浅主题与中英文文案跟随 `/stats` 数据。
     - 同样仅在 Qoder 为主窗口时按 3 秒实时刷新回环 `/stats`（数据 30 秒无变化后停止实时刷新、保留上次快照并改为 15 秒探活），切走/最小化即隐藏、暂停请求并取消刷新定时器；窗口标题变化时立即拉取一次对应任务快照。
   - **数据刷新频率与性能控制（三端统一，`server/refresh-policy.mjs` 为可执行规范）**：
     - **实时显示条**：会话底部状态条实时数据每 **3 秒**刷新一次（`QODER_TOKEN_STATUS_REFRESH_MS`，默认 `3000`，限制 1000–60000 ms）；窗口/前台状态跟踪每 0.5 秒一次且仅在几何变化时重定位；悬停检测约每 80–100 毫秒读取一次指针坐标，且仅在叠加条可见时执行；快照未变化时不重绘界面。
@@ -62,8 +62,8 @@
     - **插件界面合计数据**：内联卡片与侧栏项目会话列表每 **60 秒**刷新；页面不可见（`visibilityState !== "visible"`）时跳过轮询；列表快照未变化时只更新时间戳、不重建 DOM，也不重复请求已展开项目的合计数据（项目合计仅在展开或列表变化时刷新）；页面销毁时清理定时器与监听。
     - **服务端缓存与失败退出**：按“转录大小/修改时间 + 会话更新时间 + 上下文快照 + 外观”指纹缓存单会话与列表快照，已静止的会话直接复用上次活跃数据，不重复解析转录或查询数据库；叠加条非强制刷新最短间隔 0.8 秒；连续 3 次读取失败（活跃约 9 秒）或 Qoder 窗口消失超过 15 秒后叠加条自动退出。
 - **自适应界面，不锁死某套 UI 尺寸**
-  - Windows：声明 Per-Monitor V2 DPI 感知，按系统缩放原生渲染（文字清晰不模糊）；周期性截取主窗口底部条带（避开叠加条自身），检测原生页脚行的位置与内容高度，自动校准叠加条的垂直位置和整体缩放（字体、图标、间距、圆环按比例缩放），适配不同 DPI、界面缩放/字号、主题与布局变化；检测不到时回退上次/默认值。
-  - macOS / Linux（理论适配）：按系统字体与点/像素坐标原生渲染；字号缩放来自系统/桌面字体或 `QODER_TOKEN_STATUS_FONT_SCALE`，按实测文本宽度自适应条宽、窗口过窄时等比缩小并在变宽后恢复，图标/圆环/间距/气泡同步缩放；Linux 额外支持基于 X11 像素探测的页脚基线自动校准（连续两次一致才应用，可关闭/可由环境变量固定），macOS 使用可调页脚基线（因截屏校准需屏幕录制权限，未采用截屏方案）。
+  - Windows：声明 Per-Monitor V2 DPI 感知，按系统缩放原生渲染（文字清晰不模糊）；周期性截取主窗口底部条带（避开叠加条自身），检测原生页脚行的位置与内容高度，自动校准叠加条的垂直位置和整体缩放（字体、图标、间距、圆环按比例缩放），适配不同 DPI、界面缩放/字号、主题与布局变化；横向以页脚行左右原生内容簇之间的空隙居中，适配侧栏开合、窗口宽度与中英文文字宽度，页脚行被整段文字占据的非会话页面隐藏；检测不到时回退上次/默认值。
+  - macOS / Linux（理论适配）：按系统字体与点/像素坐标原生渲染；字号缩放来自系统/桌面字体或 `QODER_TOKEN_STATUS_FONT_SCALE`，按实测文本宽度自适应条宽、窗口过窄时等比缩小并在变宽后恢复，图标/圆环/间距/气泡同步缩放；Linux 基于 X11 像素探测、macOS 基于 `CGWindowListCreateImage`（需屏幕录制权限）做与 Windows 相同的页脚行校准：纵向基线连续两次一致才应用，横向在页脚左右内容簇之间的空隙居中；均可由环境变量固定垂直基线，macOS 未授权时退回固定基线与窗口居中。
 - **即时悬停说明**
   - 鼠标碰到任一分段立即在该分段正上方弹出气泡说明（英文/中文随机，随界面语言切换），不遮挡状态条本身；移出即隐藏。三端叠加条均实现（macOS / Linux 为理论适配）。
 - **本地项目会话总览（侧栏独立视图）**
@@ -106,7 +106,7 @@
 
 - **Qoder CN Desktop**：
   - Windows 10/11：已在 0.6.11 上实机验证。叠加条**仅支持 PowerShell 7**（`pwsh`，稳定版，需要 Windows 桌面运行时自带的 WPF）；不再支持 Windows PowerShell 5.1。未安装 PowerShell 7 时自动跳过叠加条并写入日志。
-  - macOS 12+：**理论适配，未在 macOS 实机验证**。MCP App 页面、技能与底部叠加条均为插件内置实现；叠加条使用 macOS 12+ 自带 `/usr/bin/osascript`（JXA + Cocoa 稳定版），无需安装任何依赖、无需辅助功能/屏幕录制权限。
+  - macOS 12+：**理论适配，未在 macOS 实机验证**。MCP App 页面、技能与底部叠加条均为插件内置实现；叠加条使用 macOS 12+ 自带 `/usr/bin/osascript`（JXA + Cocoa 稳定版），无需安装任何依赖、无需辅助功能权限；像素页脚校准需要屏幕录制权限，未授权时自动退回固定基线。
   - Linux（x64/ARM64，X11）：**理论适配，未在 Linux 实机验证**。MCP App 页面与技能可用；底部叠加条需要系统已有的 `python3`（≥ 3.10）、PyGObject（`python3-gi`，GTK ≥ 3.24）、`python3-cairo`（PangoCairo）与 `libX11`/`libXext`（通常随桌面环境预装；插件自身不执行任何安装、不联网）。Wayland 会话自动跳过叠加条；更低版本 Python / GTK 会被启动器拒绝并写入日志。
 - Node.js ≥ 22：插件通过 `.mcp.json` 使用 Qoder 内置运行时 `${QODER_NODE_RUNTIME}`，无需额外安装 npm 依赖（使用 Node.js 内置 `node:sqlite` 等最新内置能力；当前开发/验证环境为 Node 26.x 稳定版，适配器对未来稳定主版本自动按前向兼容处理）。
 
@@ -118,7 +118,7 @@
 
 ### 方式二：直接导入安装包
 
-1. 下载 [`dist/qoder-token-status-0.6.5.zip`](dist/qoder-token-status-0.6.5.zip)。
+1. 下载 [`dist/qoder-token-status-0.6.6.zip`](dist/qoder-token-status-0.6.6.zip)。
 2. 在 Qoder CN 的扩展 / 插件管理中以**本地插件 ZIP** 导入并启用（或通过 Qoder 设置中的本地插件安装能力导入）。
 3. 重启 Qoder 或在 Extensions 视图重载插件，主界面底部状态条会自动出现（macOS / Linux 为理论适配，若未出现可查看日志，必要时设置 `QODER_TOKEN_STATUS_NO_OVERLAY=1` 仅使用内联卡片与侧栏视图）。
 
@@ -140,7 +140,7 @@ Compress-Archive -Path .qoder-plugin, .mcp.json, package.json, README.md, LICENS
 
 ### 方式四：手动安装（无安装工具时）
 
-1. 把插件文件复制到 `<QODER_CONFIG_DIR>/plugins/cache/local/qoder-token-status/0.6.5/`。
+1. 把插件文件复制到 `<QODER_CONFIG_DIR>/plugins/cache/local/qoder-token-status/0.6.6/`。
    其中 `<QODER_CONFIG_DIR>` 在 Qoder CN 下默认为 `~/.qoder-cn`（Windows 为 `%USERPROFILE%\.qoder-cn`，macOS / Linux 为 `~/.qoder-cn`）。
 2. 在 `<QODER_CONFIG_DIR>/plugins/installed_plugins_v2.json` 的 `plugins` 对象中登记（保留已有条目）：
 
@@ -150,7 +150,7 @@ Compress-Archive -Path .qoder-plugin, .mcp.json, package.json, README.md, LICENS
     {
       "scope": "user",
       "installPath": "C:\\Users\\<你>\\.qoder-cn\\plugins\\cache\\local\\qoder-token-status\\0.6.0",
-      "version": "0.6.5",
+      "version": "0.6.6",
       "installedAt": "2026-01-01T00:00:00.000Z",
       "appRowId": "local:plugin:qoder-token-status",
       "displayName": "Token 状态栏"
@@ -159,7 +159,7 @@ Compress-Archive -Path .qoder-plugin, .mcp.json, package.json, README.md, LICENS
 }
 ```
 
-   macOS / Linux 下 `installPath` 使用实际绝对路径，例如 `/Users/<你>/.qoder-cn/plugins/cache/local/qoder-token-status/0.6.5` 或 `/home/<你>/.qoder-cn/plugins/cache/local/qoder-token-status/0.6.5`。
+   macOS / Linux 下 `installPath` 使用实际绝对路径，例如 `/Users/<你>/.qoder-cn/plugins/cache/local/qoder-token-status/0.6.6` 或 `/home/<你>/.qoder-cn/plugins/cache/local/qoder-token-status/0.6.6`。
 
 3. 在 `<QODER_CONFIG_DIR>/settings.json` 的 `enabledPlugins` 中加入 `"qoder-token-status@local": true`。
 4. 重启 Qoder 或在 Extensions 视图重载插件。
@@ -171,7 +171,7 @@ Compress-Archive -Path .qoder-plugin, .mcp.json, package.json, README.md, LICENS
 - **侧栏“更多”**：选择 `Token 状态栏` 在独立视图打开本地项目会话列表（含当前会话状态，每分钟刷新；静止会话展示上次活跃数据）。
 - **会话右侧应用菜单**：选择 `会话 Token` 在对话旁打开。
 - **临时关闭叠加条**：在插件服务启动前设置环境变量 `QODER_TOKEN_STATUS_NO_OVERLAY=1`；或设置 `QODER_TOKEN_STATUS_PORT` 更改本地端点起始端口（默认 `47821`）。
-- **调整叠加条刷新频率、缩放与垂直基线（三端生效）**：`QODER_TOKEN_STATUS_REFRESH_MS` 设置叠加条实时刷新间隔毫秒数（默认 `3000`，限制 1000–60000）；`QODER_TOKEN_STATUS_IDLE_MS` 设置任务静默多久后停止实时刷新（默认 `30000`，限制 5000–600000）；`QODER_TOKEN_STATUS_IDLE_PROBE_MS` 设置静默后的探活间隔（默认 `15000`，限制 5000–300000）；`QODER_TOKEN_STATUS_FONT_SCALE` 设置叠加条整体缩放系数（默认自动，限制 0.78–1.5，macOS / Linux 生效）；`QODER_TOKEN_STATUS_BOTTOM_OFFSET` 设置叠加条中心距 Qoder 窗口底部的距离（默认 `32.5`，限制在 16–64 之间，macOS / Linux 生效；Linux 设置后即固定基线并停用自动校准）；`QODER_TOKEN_STATUS_LINUX_CALIBRATION=0` 关闭 Linux 页脚像素自动校准。
+- **调整叠加条刷新频率、缩放与垂直基线（三端生效）**：`QODER_TOKEN_STATUS_REFRESH_MS` 设置叠加条实时刷新间隔毫秒数（默认 `3000`，限制 1000–60000）；`QODER_TOKEN_STATUS_IDLE_MS` 设置任务静默多久后停止实时刷新（默认 `30000`，限制 5000–600000）；`QODER_TOKEN_STATUS_IDLE_PROBE_MS` 设置静默后的探活间隔（默认 `15000`，限制 5000–300000）；`QODER_TOKEN_STATUS_FONT_SCALE` 设置叠加条整体缩放系数（默认自动，限制 0.78–1.5，macOS / Linux 生效）；`QODER_TOKEN_STATUS_BOTTOM_OFFSET` 设置叠加条中心距 Qoder 窗口底部的距离（默认 `32.5`，限制在 16–64 之间，macOS / Linux 生效；设置后固定垂直基线并停用垂直自动校准，横向空隙锚定仍生效）；`QODER_TOKEN_STATUS_LINUX_CALIBRATION=0` 关闭 Linux 页脚像素自动校准。
 - **指定 PowerShell 7 路径（Windows）**：`QODER_TOKEN_STATUS_PWSH=<pwsh.exe 完整路径>` 可显式指定 PowerShell 7（仍会校验为 7+ 稳定版）；未设置时自动发现已安装的最高稳定版 PowerShell 7+。Windows PowerShell 5.1 不再支持。
 - **指定脚本运行时（macOS / Linux）**：`QODER_TOKEN_STATUS_OSASCRIPT=<osascript 路径>`（默认 `/usr/bin/osascript`）；`QODER_TOKEN_STATUS_PYTHON=<python3 路径>`（默认 `python3`）；`QODER_TOKEN_STATUS_FORCE_X11=1` 允许在 Wayland 会话下强制尝试 X11 叠加条（通常无效，不建议）。
 - 叠加条排查日志：系统临时目录下的 `qoder-token-status-overlay.log`（Windows `%TEMP%`，macOS `$TMPDIR`，Linux `$TMPDIR` 或 `/tmp`；自动截断，≤256 KB）。
@@ -229,9 +229,9 @@ dist/                       可直接导入的插件 ZIP（随版本提供）
 - **最新稳定版依赖与未来版本自动适配接口**：`server/adapters.mjs` 维护按平台与优先级排序的运行时适配器注册表。每个适配器声明 `id / platform / priority / runtime / baseline / detect(ctx) / buildLaunch(ctx, detection)`；`detect(ctx)` 在启动时探测运行时版本（PowerShell 通过 `pwsh -NoProfile -NonInteractive -Command $PSVersionTable.PSVersion`、macOS 通过 `sw_vers -productVersion`、Linux 通过 `python3` 探测脚本读取 Python / PyGObject / GTK / cairo 版本），仅接受稳定版本并校验最低基线（PowerShell 7、macOS 12、Python 3.10、GTK 3.24，Node 基线 22）。**前向兼容**：高于基线的更新稳定版本（如 PowerShell 8、macOS 26、Python 3.16、GTK 3.26）自动接受并在日志中标记 `forward-compatible`；预览版非稳定版本一律拒绝。**未来扩展**：当未来运行时需要不同参数或 API（例如 GTK 4、原生 Wayland 协议），只需调用 `registerOverlayAdapter({ id, platform, priority, runtime, detect, buildLaunch })` 注册更高优先级的适配器即可自动接管，启动器与调用方无需修改；`detect` 失败时依次尝试同平台更低优先级的适配器。
 - **跨平台叠加条启动**：`server/overlay.mjs` 调用适配器解析结果拉起进程：Windows 仅使用 PowerShell 7（`pwsh`，通过 `-ExecutionPolicy Bypass` 拉起，不修改系统策略；无 PowerShell 7 时跳过并写日志）；macOS 使用 `/usr/bin/osascript -l JavaScript overlay/overlay.macos.js <port> <logPath>`（独立进程组，旧实例退出前新实例等待单实例锁）；Linux 使用 `python3 overlay/overlay.linux.py --port <port> --log <logPath>`（单实例文件锁）。各平台叠加条在回环端点连续 3 次不可达或 Qoder 窗口消失约 15 秒后自行退出。
 - **自适应校准与缩放**：
-  - Windows：叠加条定期截取主窗口底部条带（排除自身），用亮度中位数估计背景，按内容像素加权定位距底部最近的页脚内容带，得到行中心与字形带高；行中心决定垂直位置，带高（相对 13 DIP 基准）决定整体缩放，几何/DPI 变化时立即重新校准。
-  - macOS（理论适配）：按系统 UI 字体 / `QODER_TOKEN_STATUS_FONT_SCALE` 设定整体缩放，条宽随实测文本长度自适应，窗口过窄时等比缩小（≥ 0.78）并在变宽后恢复，图标、圆环、间距、气泡同步缩放；页脚基线可调（默认 32.5pt），不做需屏幕录制权限的截屏校准。
-  - Linux（理论适配）：读取 GTK 桌面字体族/字号与 `QODER_TOKEN_STATUS_FONT_SCALE` 自适应缩放，窗口宽度自适应同上；另用 X11 `XGetImage` 截取主窗口底部条带（排除叠加条自身）并与 Windows 相同算法检测页脚行中心与字形带高，连续两次一致才应用（约 15 秒复检、几何变化立即重检，失败回退默认/上次值），环境变量 `QODER_TOKEN_STATUS_BOTTOM_OFFSET` 可固定基线并停用自动校准。
+  - Windows：叠加条定期截取主窗口底部条带（排除自身），用亮度中位数估计背景，按内容像素加权定位距底部最近的页脚内容带，得到行中心与字形带高；行中心决定垂直位置，带高（相对 13 DIP 基准）决定整体缩放，几何/DPI 变化时立即重新校准；横向在同一文字带上做列占用统计并合并成文字簇，叠加条在窗口中线左侧最后一簇与右侧第一簇之间的空隙居中（空隙须容下整条并两侧各留 16 DIP），跨过中线且宽度超过 320 DIP 的整段居中文字判定为非会话页脚并隐藏。
+  - macOS（理论适配）：按系统 UI 字体 / `QODER_TOKEN_STATUS_FONT_SCALE` 设定整体缩放，条宽随实测文本长度自适应，窗口过窄时等比缩小（≥ 0.78）并在变宽后恢复，图标、圆环、间距、气泡同步缩放；持有屏幕录制权限时用 `CGWindowListCreateImage` 截取底部条带并运行同一套页脚行与空隙算法（纵向基线与横向空隙锚定），未授权时退回可调固定基线（默认 32.5pt）与窗口居中。
+  - Linux（理论适配）：读取 GTK 桌面字体族/字号与 `QODER_TOKEN_STATUS_FONT_SCALE` 自适应缩放，窗口宽度自适应同上；另用 X11 `XGetImage` 截取主窗口底部条带（排除叠加条自身）并与 Windows 相同算法检测页脚行中心与字形带高，连续两次一致才应用（约 5 秒复检、几何变化立即重检，失败回退默认/上次值），横向同样在页脚左右内容簇之间的空隙居中，环境变量 `QODER_TOKEN_STATUS_BOTTOM_OFFSET` 可固定基线并停用自动校准。
 - **macOS 叠加条（理论适配）**：JXA 通过 ObjC 桥接创建 `NSPanel`（borderless + nonactivating、透明、`ignoresMouseEvents`、悬浮层级、可跟随全屏空间），并用 `CGWindowListCopyWindowInfo` 枚举屏幕上的 Qoder 窗口、`NSWorkspace.sharedWorkspace.frontmostApplication` 判断前台；`NSTimer` 动态重排：活跃 3 秒数据刷新、数据 30 秒无变化后停止实时刷新并改为 15 秒探活、0.5 秒窗口跟踪、80 毫秒悬停检测（仅可见时），非前台时取消刷新定时器；HTTP 通过内置 `/usr/bin/curl --noproxy '*'` 访问回环地址，不读取任何外网。
 - **Linux 叠加条（理论适配）**：Python 通过 PyGObject 创建 GTK 3 透明无边框窗口（`NOTIFICATION` 类型、不抢焦点、保持置顶），cairo/Pango 绘制状态条与气泡；ctypes 直接调用 `libX11`/`libXext` 枚举窗口、读取标题/激活状态/指针位置并用 `XShapeCombineRectangles` 将输入区域设为空实现鼠标穿透；`GLib.timeout_add` 单次定时器动态重排：活跃 3 秒数据刷新、静默 30 秒后仅 15 秒探活、0.5 秒窗口跟踪、100 毫秒悬停检测（仅可见时），非激活时取消刷新定时器；仅使用回环 HTTP（`urllib` 禁用代理）。
 - **会话定位与刷新策略**：Windows 实时状态下每 3 秒用 UI Automation 读取主窗口页头标题（静默期间约每秒轻量检测标题变化；无标题时不发请求、未匹配标题仅 15 秒探测一次）；macOS / Linux 每 0.5 秒通过窗口属性跟踪标题变化；三种情况下标题或 `sessionId` 变化均立即拉取一次对应任务快照并显示。服务端在 `chat_sessions` 中按标题精确匹配（重名取最近更新）、在 `/stats` 中附带 `activityAtMs`（转录 mtime 与数据库 `updated_at` 最大值），叠加条据此执行“3 秒实时 → 30 秒静默停刷（保留快照） → 15 秒探活 → 有新数据恢复 3 秒”的统一策略（`server/refresh-policy.mjs` 为可执行规范，三端脚本保持一致）；单会话快照按指纹缓存，会话未变化时直接复用上次活动数据，不重复解析转录或查询数据库。
@@ -253,7 +253,7 @@ dist/                       可直接导入的插件 ZIP（随版本提供）
   - **Linux（X11）**：**理论适配，未在 Linux 真机验证**。代码已实现并通过 Python 语法解析、页脚校准算法合成测试（内容带中心/高度识别）与适配器判定测试，但未在真实桌面环境运行；GTK 3.24+ 透明窗口、X11 窗口枚举与鼠标穿透、X11 像素截取校准、Pango 中文/英文绘制与 Wayland 跳过逻辑均需在真机确认。Linux 需要系统已有的 `python3`（≥ 3.10）、PyGObject（GTK ≥ 3.24）、`python3-cairo`（PangoCairo）与 `libX11`/`libXext`；缺失或版本过低时适配器拒绝拉起并在日志写明原因，内联卡片与侧栏视图仍可用。
 - **Wayland**：Linux 叠加条仅支持 X11；Wayland 不支持全局窗口定位与输入穿透，检测到 Wayland 会话时自动跳过叠加条（不会阻塞输入），`/token-status` 内联卡片与侧栏视图照常工作。
 - **Windows 叠加条按标题匹配当前会话**：同名会话取最近更新的一个；仅在页头标题匹配到本地会话时显示，初始主界面（无对话）、设置等非会话页面以及未匹配到会话时自动隐藏（数据接口仍回退到最近活跃会话）。macOS / Linux 没有同等的页头标题检测能力：叠加条在 Qoder 为前台应用且主窗口可见时显示，标题仅用于尽量匹配当前会话，匹配不到时显示最近活跃会话，因此设置页等非会话页面可能仍会显示叠加条。
-- **macOS / Linux 自适应边界**：macOS 叠加条按系统字体/环境变量/窗口宽度自适应缩放，不采用需屏幕录制权限的截屏页脚校准（页脚基线默认 32.5pt 可调）；Linux 叠加条具备 X11 像素页脚自动校准与 GTK 字体缩放（Wayland/无 X11 抓取能力时自动回退固定基线 32.5），但 macOS / Linux 均未在真机验证。macOS / Linux 的叠加条在 Qoder 失去前台时隐藏，切回后立即恢复并刷新。
+- **macOS / Linux 自适应边界**：macOS 叠加条按系统字体/环境变量/窗口宽度自适应缩放，持有屏幕录制权限时按像素页脚校准（纵向基线 + 横向空隙锚定），未授权时回退固定基线 32.5pt 与窗口居中；Linux 叠加条具备 X11 像素页脚校准（纵向基线 + 横向空隙锚定）与 GTK 字体缩放（Wayland/无 X11 抓取能力时自动回退固定基线 32.5 与窗口居中），但 macOS / Linux 均未在真机验证，仅通过语法解析与同一组合成条带的三端算法一致性测试。macOS / Linux 的叠加条在 Qoder 失去前台时隐藏，切回后立即恢复并刷新。
 - `tok/s`、`缓存命中率` 与 **进行中轮次** 的 token 为本地估算；完成一轮后以应用数据库记录的真实值为准。
 - 上下文占用优先显示应用数据库的实时快照，其刷新时机由 Qoder 决定，可能与右侧原生进度条存在短暂差异。
 - 依赖 Qoder CN 0.6.x 的本机转录与数据库结构（已在 0.6.11 验证）；若未来版本调整结构，解析层会在缺字段/缺表时降级为仅转录估算或显示占位符，不会崩溃。

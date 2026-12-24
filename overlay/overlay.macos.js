@@ -8,6 +8,10 @@
 //   停止实时刷新并保留上次快照，仅每 15 秒探活；切换任务/会话后立即拉取一次对应快照。
 //   仅在 Qoder 为主应用且主窗口可见时显示，切到其他应用/最小化时自动隐藏并暂停轮询。
 //   中英文文案跟随 /stats 返回的 language 字段。
+//   自适应：截取主窗口底部条带（CGWindowListCreateImage，仅该窗口内容；需「屏幕录制」权限），
+//   检测原生页脚行的垂直位置，并以页脚行左右原生内容簇之间的空隙横向居中（适配侧栏开合、
+//   窗口宽度与中英文文字宽度）；页脚行中部被整段文字占据的非会话页面不显示。
+//   截图不可用（无权限）时退回按窗口居中的固定基线。
 //   理论适配，未在 macOS 实机验证 (theoretical macOS port, not verified on real hardware)。
 // 运行 / Run: osascript -l JavaScript overlay.macos.js <port> <logPath>
 
@@ -60,6 +64,12 @@ function run(argv) {
   var idleStopMs = envNumber("QODER_TOKEN_STATUS_IDLE_MS", 30000, 5000, 600000);
   var idleProbeMs = envNumber("QODER_TOKEN_STATUS_IDLE_PROBE_MS", 15000, 5000, 300000);
   var bottomOffset = envNumber("QODER_TOKEN_STATUS_BOTTOM_OFFSET", 32.5, 16, 64);
+  var hasBottomOffsetEnv = false;
+  try {
+    hasBottomOffsetEnv = String(ObjC.unwrap($.NSProcessInfo.processInfo.environment.objectForKey("QODER_TOKEN_STATUS_BOTTOM_OFFSET")) || "").trim() !== "";
+  } catch (e) {
+    hasBottomOffsetEnv = false;
+  }
   var forcedScale = envNumber("QODER_TOKEN_STATUS_FONT_SCALE", 0, 0, 2);
 
   function clampScale(value) {
@@ -205,6 +215,14 @@ function run(argv) {
     uiScale: baseScale,
     view: null,
     level: "ok",
+    gapL: null,
+    gapR: null,
+    rowCenter: bottomOffset,
+    footerOk: true,
+    nextCalibAt: 0,
+    calibGeomKey: "",
+    calibUnavailable: 0,
+    anchorMode: "auto",
   };
   var ui = null;
   var timers = [];
@@ -622,7 +640,7 @@ function run(argv) {
         if (!best || area > best.area) {
           var title = null;
           if (typeof item.kCGWindowName === "string" && item.kCGWindowName.trim()) title = item.kCGWindowName.trim();
-          best = { x: x, y: y, width: width, height: height, area: area, title: title };
+          best = { id: Number(item.kCGWindowNumber) || 0, x: x, y: y, width: width, height: height, area: area, title: title };
         }
       }
       return best;
@@ -660,6 +678,260 @@ function run(argv) {
     return false;
   }
 
+  // ---------- 页脚像素校准（与 Windows / Linux 同一算法） ----------
+  function decodeBase64(text) {
+    var table = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    var out = [];
+    var buf = 0;
+    var bits = 0;
+    for (var i = 0; i < text.length; i++) {
+      var ch = text.charAt(i);
+      if (ch === "=") break;
+      var v = table.indexOf(ch);
+      if (v < 0) continue;
+      buf = (buf << 6) | v;
+      bits += 6;
+      if (bits >= 8) {
+        bits -= 8;
+        out.push((buf >> bits) & 0xff);
+      }
+    }
+    return out;
+  }
+
+  // 截取 Qoder 主窗口底部条带（窗口中线两侧各 520pt，右侧裁掉 96pt 角落区域）。
+  // 只取该窗口自身内容，需要运行本脚本的进程持有「屏幕录制」权限；无权限时返回 null。
+  function captureFooterStrip(win) {
+    var midX = win.x + win.width / 2;
+    var x0 = Math.max(win.x + 4, midX - 520);
+    var x1 = Math.min(win.x + win.width - 4 - 96, midX + 520);
+    var width = Math.round(x1 - x0);
+    var height = 84;
+    if (!(width >= 140)) return null;
+    var y0 = Math.round(win.y + win.height - (8 + height));
+    var image = null;
+    try {
+      // kCGWindowListOptionOnScreenOnly | kCGWindowListOptionIncludingWindow
+      image = $.CGWindowListCreateImage($.CGRectMake(x0, y0, width, height), 1 | 8, Number(win.id) || 0, 0);
+    } catch (e) {
+      return null;
+    }
+    if (!image || isNil(image)) return null;
+    var imgW = Number($.CGImageGetWidth(image)) || 0;
+    var imgH = Number($.CGImageGetHeight(image)) || 0;
+    var bpp = Number($.CGImageGetBitsPerPixel(image)) || 0;
+    var stride = Number($.CGImageGetBytesPerRow(image)) || 0;
+    if (!(imgW > 0 && imgH > 0 && bpp === 32 && stride >= imgW * 4)) return null;
+    // kCGBitmapByteOrder32Little 时内存序为 B,G,R,A，否则为 A,R,G,B
+    var bgra = ((Number($.CGImageGetBitmapInfo(image)) || 0) & 8) !== 0;
+    var provider = $.CGImageGetDataProvider(image);
+    var data = provider ? $.CGDataProviderCopyData(provider) : null;
+    if (!data || isNil(data)) return null;
+    var bytes = null;
+    try {
+      var nsdata = ObjC.castRefToObject(data);
+      var b64 = ObjC.unwrap(nsdata.base64EncodedStringWithOptions(0));
+      if (!b64) return null;
+      bytes = decodeBase64(b64);
+    } catch (e) {
+      return null;
+    }
+    if (bytes.length < stride * imgH) return null;
+    var pxScale = imgW / width;
+    return { bytes: bytes, stride: stride, w: imgW, h: imgH, pxScale: pxScale, bgra: bgra, x0: x0, midCol: Math.round((midX - x0) * pxScale) };
+  }
+
+  // 页脚行纵向范围与字形带高门槛（DIP）与 Windows / Linux 一致；固定基线时只校准横向。
+  function analyzeFooterStrip(strip) {
+    // 返回 { ok:false, reason } 或 { ok:true, centerY, gapL, gapR }（像素，相对条带）
+    var step = Math.max(3, Math.round(3 * strip.pxScale));
+    var ex0 = -1;
+    var ex1 = -1;
+    var frame = state.visible ? state.currentFrame : null;
+    if (frame) {
+      ex0 = Math.round((frame.x - 8 - strip.x0) * strip.pxScale);
+      ex1 = Math.round((frame.x + frame.w + 8 - strip.x0) * strip.pxScale);
+    }
+    var xs = [];
+    for (var px = 0; px < strip.w; px += step) {
+      if (px >= ex0 && px <= ex1) continue;
+      xs.push(px);
+    }
+    var n = xs.length;
+    var h = strip.h;
+    if (n < 8 || h < 8) return { ok: false, reason: "nocontent" };
+    var rows = [];
+    var flat = [];
+    for (var y = 0; y < h; y++) {
+      var rowOff = y * strip.stride;
+      var line = new Array(n);
+      for (var i = 0; i < n; i++) {
+        var off = rowOff + xs[i] * 4;
+        var r = strip.bgra ? strip.bytes[off + 2] : strip.bytes[off + 1];
+        var g = strip.bytes[off + 1];
+        var b = strip.bgra ? strip.bytes[off] : strip.bytes[off + 3];
+        var lum = (r * 30 + g * 59 + b * 11) / 100 | 0;
+        line[i] = lum;
+        flat.push(lum);
+      }
+      rows.push(line);
+    }
+    flat.sort(function (a, b) { return a - b; });
+    var bg = flat[flat.length >> 1];
+    var scores = new Array(h);
+    var maxScore = 0;
+    for (var y2 = 0; y2 < h; y2++) {
+      var c = 0;
+      var ln = rows[y2];
+      for (var i2 = 0; i2 < n; i2++) {
+        var d = ln[i2] - bg;
+        if (d < 0) d = -d;
+        if (d > 26) c++;
+      }
+      scores[y2] = c;
+      if (c > maxScore) maxScore = c;
+    }
+    if (maxScore < 6) return { ok: false, reason: "nocontent" };
+    var strong = Math.max(3, n * 0.025);
+    var low = Math.max(1.5, n * 0.006);
+    var minPeak = Math.max(8, n * 0.02);
+    var bestOffset = 1e12;
+    var bestCenter = -1;
+    var bestHeight = 0;
+    var bestLo = 0;
+    var bestHi = 0;
+    var yHi = h - 1;
+    while (yHi >= 0) {
+      if (scores[yHi] < strong) {
+        yHi--;
+        continue;
+      }
+      var yLo = yHi;
+      while (yLo - 1 >= 0 && scores[yLo - 1] >= strong) yLo--;
+      var peak = 0;
+      for (var yy = yLo; yy <= yHi; yy++) if (scores[yy] > peak) peak = scores[yy];
+      if (peak >= minPeak) {
+        var eLo = yLo;
+        var eHi = yHi;
+        while (eLo - 1 >= 0 && scores[eLo - 1] >= low) eLo--;
+        while (eHi + 1 < h && scores[eHi + 1] >= low) eHi++;
+        var bh = eHi - eLo + 1;
+        if (bh >= 4 && bh <= 70 * strip.pxScale) {
+          var sumW = 0;
+          var sumYS = 0;
+          for (var y3 = eLo; y3 <= eHi; y3++) {
+            sumW += scores[y3];
+            sumYS += y3 * scores[y3];
+          }
+          var center = sumW > 0 ? sumYS / sumW : (eLo + eHi) / 2;
+          var offset = (h - 1) - center;
+          if (offset < bestOffset) {
+            bestOffset = offset;
+            bestCenter = center;
+            bestHeight = bh;
+            bestLo = eLo;
+            bestHi = eHi;
+          }
+        }
+      }
+      yHi = yLo - 1;
+    }
+    if (bestCenter < 0) return { ok: false, reason: "nocontent" };
+    var centerDip = 92 - bestCenter / strip.pxScale;
+    var heightDip = bestHeight / strip.pxScale;
+    if (centerDip < 20 || centerDip > 46 || heightDip < 9 || heightDip > 19.5) return { ok: false, reason: "nofooter" };
+
+    // 列占用：内容带任一行出现文字像素即视为占用；间距小于 mergeGap 的占用段并入同一簇。
+    var mergeGap = Math.round(32 * strip.pxScale);
+    var maxSpan = Math.round(320 * strip.pxScale);
+    var occ = new Array(n);
+    for (var i3 = 0; i3 < n; i3++) {
+      var hit = false;
+      for (var y4 = bestLo; y4 <= bestHi && !hit; y4++) {
+        var dv = rows[y4][i3] - bg;
+        hit = dv > 26 || dv < -26;
+      }
+      occ[i3] = hit;
+    }
+    var bestL = -1;
+    var bestR = -1;
+    var i0 = 0;
+    while (i0 < n) {
+      while (i0 < n && !occ[i0]) i0++;
+      if (i0 >= n) break;
+      var i1 = i0;
+      while (i1 + 1 < n) {
+        var j = i1 + 1;
+        while (j < n && !occ[j]) j++;
+        if (j >= n || xs[j] - xs[i1] > mergeGap) break;
+        i1 = j;
+      }
+      var cL = xs[i0];
+      var cR = xs[i1];
+      if (cR < strip.midCol) {
+        if (cR > bestL) bestL = cR;
+      } else if (cL > strip.midCol) {
+        if (bestR < 0 || cL < bestR) bestR = cL;
+      } else {
+        // 跨过窗口中线的簇：窄的视为左侧簇（长工作区名），宽的是整段居中文字
+        if (cR - cL > maxSpan) return { ok: false, reason: "nofooter" };
+        bestL = cR;
+      }
+      i0 = i1 + 1;
+    }
+    if (bestL < 0) return { ok: false, reason: "nofooter" };
+    return { ok: true, centerY: bestCenter, gapL: bestL, gapR: bestR < 0 ? strip.w : bestR };
+  }
+
+  function maybeCalibrate(win) {
+    if (state.anchorMode !== "auto" || state.tipShown) return;
+    var now = Date.now();
+    if (now < state.nextCalibAt) return;
+    state.nextCalibAt = now + 5000;
+    var geomKey = [win.x, win.y, win.width, win.height].join(",");
+    if (geomKey !== state.calibGeomKey) {
+      state.calibGeomKey = geomKey;
+      state.gapL = null;
+      state.gapR = null;
+    }
+    var strip = null;
+    var result = null;
+    try {
+      strip = captureFooterStrip(win);
+      if (strip) result = analyzeFooterStrip(strip);
+    } catch (e) {
+      result = null;
+    }
+    if (!strip || !result || result.reason === "nocontent") {
+      // 截图不可用（多为未授予屏幕录制权限）：退回按窗口居中的固定基线
+      state.calibUnavailable++;
+      if (state.calibUnavailable === 3) {
+        state.anchorMode = "off";
+        log("footer capture unavailable; fall back to window-centered overlay");
+      }
+      return;
+    }
+    state.calibUnavailable = 0;
+    if (!result.ok) {
+      // 非会话页面（页脚行缺失或中部被整段文字占据）：隐藏，稍后重测
+      state.footerOk = false;
+      return;
+    }
+    state.footerOk = true;
+    if (!hasBottomOffsetEnv) state.rowCenter = 92 - result.centerY / strip.pxScale;
+    var barW = Number(state.barWidth) || 10;
+    var gapL = strip.x0 + result.gapL / strip.pxScale;
+    var gapR = strip.x0 + result.gapR / strip.pxScale;
+    // 空隙须容下整条叠加条并两侧各留 16pt；叠加条自身遮出的假空隙（两侧仅 8pt）在此被排除
+    if (gapR - gapL >= barW + 32) {
+      state.gapL = gapL;
+      state.gapR = gapR;
+    } else {
+      state.gapL = null;
+      state.gapR = null;
+    }
+  }
+
   function applyPosition() {
     if (!ui || !state.qoder) return;
     if (!state.hasStats || state.failCount >= 2 || !state.qoderActive) {
@@ -667,6 +939,11 @@ function run(argv) {
       return;
     }
     var win = state.qoder;
+    maybeCalibrate(win);
+    if (!state.footerOk) {
+      hideOverlay();
+      return;
+    }
     var available = win.width - 16;
     // 窗口宽度自适应：整条放不下时等比缩小（最低 0.78）；窗口变宽后再恢复基准缩放
     if (state.view && available > 0) {
@@ -698,7 +975,10 @@ function run(argv) {
     var mainH = primaryScreenHeight();
     var qBottomNs = mainH - (win.y + win.height);
     var ox = win.x + (win.width - barW) / 2;
-    var oy = qBottomNs + bottomOffset - barH / 2;
+    if (state.gapL !== null && state.gapR - state.gapL >= barW) {
+      ox = (state.gapL + state.gapR) / 2 - barW / 2;
+    }
+    var oy = qBottomNs + state.rowCenter - barH / 2;
     var frameKey = [ox, oy, barW, barH].map(function (v) { return Math.round(v * 2) / 2; }).join(",");
     if (frameKey !== state.lastFrameKey) {
       state.lastFrameKey = frameKey;

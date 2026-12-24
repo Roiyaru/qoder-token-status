@@ -9,7 +9,9 @@
 # 才显示；初始主界面（无对话）与设置等非会话页面隐藏。
 # 悬停各段时在段上方显示与原生页脚一致的气泡说明（鼠标穿透，轮询光标位置实现）。
 # 自适应：通过截取主窗口底部区域、检测原生页脚行的位置与高度，动态校准叠加条的
-# 垂直位置和整体缩放（适配不同 DPI、界面缩放/字号、主题与布局变化）。
+# 垂直位置和整体缩放（适配不同 DPI、界面缩放/字号、主题与布局变化）；横向以页脚行
+# 左右原生内容簇之间的空隙居中（适配侧栏开合、窗口宽度与中英文文字宽度），
+# 页脚行中部被整段文字占据的非会话页面（如其他插件的页脚说明）不显示。
 param(
   [int]$Port = 47821,
   [string]$StatsUrl = "",
@@ -62,7 +64,7 @@ function T([string]$zh, [string]$en) {
 # 新实例等待接手单实例互斥量。旧实例若仍连着同端口的新服务不会因请求失败退出，
 # 改为版本握手：/stats 返回 serverVersion，与脚本版本不一致的旧实例自行退出。
 # 等待窗口放宽到约 20 秒，覆盖旧实例静默探活（15 秒）才发现版本差异的情况。
-$script:ScriptVersion = "0.6.5"
+$script:ScriptVersion = "0.6.6"
 $mutex = New-Object System.Threading.Mutex($false, "Local\QoderTokenStatusOverlay_v1")
 $acquired = $false
 for ($i = 0; $i -lt 80 -and -not $acquired; $i++) {
@@ -154,11 +156,12 @@ public static class QtsNative {
 }
 
 // 分析截取的底部条带（BGRA 位图），找出距底部最近、且有足够内容的横向内容带
-// （即原生页脚行：左侧「本地/工作区」与右侧上下文进度条/百分比）。
-// 返回 false 表示没有找到可信的内容带。
+// （即原生页脚行），再在该带的行范围内统计列占用、合并成文字簇，得到以窗口中线
+// 为界左侧最后一簇的右缘与右侧第一簇的左缘（叠加条的横向锚定空隙）。
+// 返回 false 表示没有找到可信的内容带，或该行是整段居中文字（非聊天页脚）。
 public static class QtsCalib {
-  public static bool Analyze(byte[] data, int w, int h, int stride, int stepX, int excludeX0, int excludeX1, out double bandCenterY, out double bandHeight, out double peakScore) {
-    bandCenterY = 0; bandHeight = 0; peakScore = 0;
+  public static bool Analyze(byte[] data, int w, int h, int stride, int stepX, int excludeX0, int excludeX1, int midX, double dipScale, out double bandCenterY, out double bandHeight, out double peakScore, out int gapL, out int gapR) {
+    bandCenterY = 0; bandHeight = 0; peakScore = 0; gapL = -1; gapR = -1;
     int maxCols = (w + stepX - 1) / stepX + 1;
     int[] xs = new int[maxCols];
     int cntX = 0;
@@ -207,6 +210,8 @@ public static class QtsCalib {
     double bestCenter = -1;
     double bestHeight = 0;
     double bestPeak = 0;
+    int bestLo = 0;
+    int bestHi = 0;
     int yHi = h - 1;
     while (yHi >= 0) {
       if (scores[yHi] < thr) { yHi--; continue; }
@@ -231,6 +236,8 @@ public static class QtsCalib {
             bestCenter = center;
             bestHeight = bh;
             bestPeak = peak;
+            bestLo = eLo;
+            bestHi = eHi;
           }
         }
       }
@@ -240,6 +247,48 @@ public static class QtsCalib {
     bandCenterY = bestCenter;
     bandHeight = bestHeight;
     peakScore = bestPeak;
+
+    // 列占用：内容带任一行出现文字像素即视为占用；间距小于 mergeGap 的占用段并入同一簇。
+    // 间距阈值介于词内间隔（约 20 DIP）与原生页脚左右簇到叠加条的留白之间。
+    int mergeGap = (int)Math.Round(32.0 * dipScale);
+    int maxSpan = (int)Math.Round(320.0 * dipScale);
+    bool[] occ = new bool[cntX];
+    for (int i = 0; i < cntX; i++) {
+      for (int yy = bestLo; yy <= bestHi; yy++) {
+        int d = lum[yy * cntX + i] - bg;
+        if (d < 0) d = -d;
+        if (d > 26) { occ[i] = true; break; }
+      }
+    }
+    int bestL = -1;
+    int bestR = -1;
+    int i0 = 0;
+    while (i0 < cntX) {
+      while (i0 < cntX && !occ[i0]) i0++;
+      if (i0 >= cntX) break;
+      int i1 = i0;
+      while (i1 + 1 < cntX) {
+        int j = i1 + 1;
+        while (j < cntX && !occ[j]) j++;
+        if (j >= cntX || xs[j] - xs[i1] > mergeGap) break;
+        i1 = j;
+      }
+      int cL = xs[i0];
+      int cR = xs[i1];
+      if (cR < midX) {
+        if (cR > bestL) bestL = cR;
+      } else if (cL > midX) {
+        if (bestR < 0 || cL < bestR) bestR = cL;
+      } else {
+        // 跨过窗口中线的簇：窄的视为左侧簇（长工作区名），宽的是整段居中文字
+        if (cR - cL > maxSpan) return false;
+        bestL = cR;
+      }
+      i0 = i1 + 1;
+    }
+    if (bestL < 0) return false;
+    gapL = bestL;
+    gapR = bestR < 0 ? w : bestR;
     return true;
   }
 }
@@ -280,6 +329,8 @@ $script:QoderHwnd = [IntPtr]::Zero
 $script:LastQoderSeen = [DateTime]::Now
 $script:RowCenterDip = 32.5
 $script:FontFactor = 1.0
+$script:GapLeft = -1
+$script:GapRight = -1
 $script:CalibNext = [DateTime]::MinValue
 $script:CalibLogs = 0
 $script:CalibPending = $null
@@ -848,13 +899,16 @@ function Get-FooterCalibration([IntPtr]$ExcludeHwnd = [IntPtr]::Zero) {
   $ex0 = -1
   $ex1 = -1
   if ($hasExclude) {
-    $ex0 = ($or.Left - [int](10 * $scale)) - $x0
-    $ex1 = ($or.Right + [int](10 * $scale)) - $x0
+    $ex0 = ($or.Left - [int](8 * $scale)) - $x0
+    $ex1 = ($or.Right + [int](8 * $scale)) - $x0
   }
   $centerY = 0.0
   $bandHeight = 0.0
   $peak = 0.0
-  $ok = [QtsCalib]::Analyze($bytes, $w, $h, $stride, 3, $ex0, $ex1, [ref]$centerY, [ref]$bandHeight, [ref]$peak)
+  $gapL = -1
+  $gapR = -1
+  $midX = [int](($qr.Left + $qr.Right) / 2) - $x0
+  $ok = [QtsCalib]::Analyze($bytes, $w, $h, $stride, 3, $ex0, $ex1, $midX, $scale, [ref]$centerY, [ref]$bandHeight, [ref]$peak, [ref]$gapL, [ref]$gapR)
   if (-not $ok) { return $null }
 
   $centerOffsetPx = ($stripBottomDip + $stripHeightDip) * $scale - $centerY
@@ -863,12 +917,15 @@ function Get-FooterCalibration([IntPtr]$ExcludeHwnd = [IntPtr]::Zero) {
   # 聊天页脚行的合理范围（排除设置页等非聊天页面的底部内容块）
   if ($centerDip -lt 20 -or $centerDip -gt 46) { return $null }
   if ($heightDip -lt 9 -or $heightDip -gt 19.5) { return $null }
+  # 空隙须容下整条叠加条并两侧各留 16 DIP；叠加条自身遮出的假空隙（两侧仅 8 DIP）在此被排除
+  $gapW = $gapR - $gapL
+  if ($gapW -lt $oW + [int](32 * $scale)) { return $null }
   # 量化高度，避免 1px 抖动引起缩放反复变化；基准 13 DIP 文字带高约 12.8 DIP
   $quantized = [Math]::Round($heightDip * 2.0) / 2.0
   $factor = $quantized / 13.0
   if ($factor -lt 0.78) { $factor = 0.78 }
   if ($factor -gt 1.5) { $factor = 1.5 }
-  return @{ RowCenterDip = $centerDip; FontFactor = $factor; BandDip = $heightDip; Peak = $peak }
+  return @{ RowCenterDip = $centerDip; FontFactor = $factor; BandDip = $heightDip; Peak = $peak; GapLeft = $x0 + $gapL - $qr.Left; GapRight = $x0 + $gapR - $qr.Left }
 }
 
 function Apply-Calibration($cal) {
@@ -916,6 +973,8 @@ function Update-Position {
       Write-Dbg "qoder window found hwnd=$newHwnd"
       $script:CalibNext = [DateTime]::MinValue
       $script:FooterDetected = $false
+      $script:GapLeft = -1
+      $script:GapRight = -1
       $script:LastPosKey = ""
       $script:NeedTopmost = $true
       if ($script:QoderProcHandle -ne [IntPtr]::Zero) { [void][QtsNative]::CloseHandle($script:QoderProcHandle) }
@@ -939,6 +998,9 @@ function Update-Position {
     $script:CalibNext = [DateTime]::MinValue
     Refresh-Stats
   } elseif (-not $isForeground) {
+    if ($script:WasForeground) {
+      Write-Dbg ("hide: qoder not foreground (fg=$fgNow qoder=$($script:QoderHwnd))")
+    }
     $script:WasForeground = $false
     Hide-Overlay
     return
@@ -976,6 +1038,9 @@ function Update-Position {
 
   if ($oW + [int](16 * $scale) -gt $qW) { Hide-Overlay; return }
   $x = $qr.Left + [int](($qW - $oW) / 2)
+  if ($script:GapLeft -ge 0 -and $script:GapRight - $script:GapLeft -ge $oW) {
+    $x = $qr.Left + [int](($script:GapLeft + $script:GapRight) / 2) - [int]($oW / 2)
+  }
   $y = $qr.Bottom - [int]($script:RowCenterDip * $scale) - [int]($oH / 2)
   $posKey = "$x,$y"
   if ($posKey -ne $script:LastPosKey -or $script:NeedTopmost) {
@@ -994,24 +1059,31 @@ function Update-Position {
     }
     if ($cal -ne $null) {
       $script:FooterDetected = $true
+      # 横向空隙随侧栏开合、窗口宽度与文字宽度变化，直接应用，不参与一致性过滤
+      $script:GapLeft = [int]$cal.GapLeft
+      $script:GapRight = [int]$cal.GapRight
       if ($script:CalibLogs -lt 3) {
         $script:CalibLogs++
-        Write-Dbg ("calib detected: rowCenterDip={0:0.0} bandDip={1:0.0} fontFactor={2:0.00} peak={3:0}" -f $cal.RowCenterDip, $cal.BandDip, $cal.FontFactor, $cal.Peak)
+        Write-Dbg ("calib detected: rowCenterDip={0:0.0} bandDip={1:0.0} fontFactor={2:0.00} peak={3:0} gap={4}-{5}" -f $cal.RowCenterDip, $cal.BandDip, $cal.FontFactor, $cal.Peak, $script:GapLeft, $script:GapRight)
       }
       $nearCurrent = ([Math]::Abs($cal.RowCenterDip - $script:RowCenterDip) -le 0.3) -and ([Math]::Abs($cal.FontFactor - $script:FontFactor) -le 0.04)
       if ($nearCurrent) {
         $script:CalibPending = $null
-        $script:CalibNext = [DateTime]::Now.AddSeconds(15)
+        $script:CalibNext = [DateTime]::Now.AddSeconds(5)
       } elseif ($script:CalibPending -ne $null -and [Math]::Abs($cal.RowCenterDip - $script:CalibPending.RowCenterDip) -le 1.5 -and [Math]::Abs($cal.FontFactor - $script:CalibPending.FontFactor) -le 0.01) {
         # 连续两次测量一致才应用，过滤页面切换/弹层等瞬时干扰
         Apply-Calibration $cal
         $script:CalibPending = $null
-        $script:CalibNext = [DateTime]::Now.AddSeconds(15)
+        $script:CalibNext = [DateTime]::Now.AddSeconds(5)
       } else {
         $script:CalibPending = $cal
         $script:CalibNext = [DateTime]::Now.AddMilliseconds(1500)
       }
     } else {
+      if ($script:FooterDetected -and $script:CalibLogs -lt 12) {
+        $script:CalibLogs++
+        Write-Dbg ("calib: footer not detected (centerDip/band out of range, no gap or gap too narrow)")
+      }
       $script:FooterDetected = $false
       $script:CalibPending = $null
       $script:CalibNext = [DateTime]::Now.AddSeconds(4)
