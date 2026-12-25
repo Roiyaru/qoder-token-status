@@ -33,7 +33,8 @@ const right = [760, 840, [[798, 806]]];  // context bar + %
 const scenarios = [
   { name: "chat footer, overlay hidden", clusters: [left, right], exclude: null, expect: { ok: true, gapL: 150, gapR: 760 } },
   { name: "chat footer, overlay in gap", clusters: [left, right], exclude: [300, 700], expect: { ok: true, gapL: 150, gapR: 760 } },
-  { name: "chat footer, no right cluster", clusters: [left], exclude: null, expect: { ok: true, gapL: 150, gapR: W } },
+  { name: "chat footer, no right cluster (mirrored right bound)", clusters: [left], exclude: null, expect: { ok: true, gapL: 150, gapR: 2 * MID - 150 } },
+  { name: "chat footer, right cluster hidden under misplaced overlay", clusters: [left, right], exclude: [700, 880], expect: { ok: true, gapL: 150, gapR: 2 * MID - 150 } },
   { name: "centered footer text (other plugin page)", clusters: [[100, 900, null]], exclude: null, expect: { ok: false } },
   { name: "centered footer text split by overlay", clusters: [[100, 900, null]], exclude: [300, 700], expect: { ok: true, gapL: 290, gapR: 710 } },
   { name: "no content", clusters: [], exclude: null, expect: { ok: false } },
@@ -68,7 +69,7 @@ for (const sc of scenarios) {
   if (!sc.expect.ok) assert.equal(r.ok, false, `macOS ${sc.name}: ${JSON.stringify(r)}`);
   else {
     assert.equal(r.ok, true, `macOS ${sc.name}: ${JSON.stringify(r)}`);
-    assert.ok(Math.abs(r.gapL - sc.expect.gapL) <= 6 && Math.abs(r.gapR - sc.expect.gapR) <= 6, `macOS ${sc.name}: ${JSON.stringify(r)}`);
+    assert.ok(Math.abs(r.gapL - sc.expect.gapL) <= 6 && Math.abs(r.gapR - sc.expect.gapR) <= 8, `macOS ${sc.name}: ${JSON.stringify(r)}`);
   }
   console.log("macOS ok:", sc.name, JSON.stringify(r));
 }

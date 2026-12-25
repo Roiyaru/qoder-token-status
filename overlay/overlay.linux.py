@@ -559,7 +559,8 @@ def analyze_footer_rows(rows, cols, scale=1.0, mid_x=0, strip_width=0):
         "band_height": best_height,
         "peak": best_peak,
         "gap_l": best_l,
-        "gap_r": best_r if best_r >= 0 else strip_width,
+        # 右侧无簇时按窗口中线镜像左缘；回退到条带右缘会让叠加条盖住右簇且无法自纠
+        "gap_r": best_r if best_r >= 0 else min(strip_width, 2 * mid_x - best_l),
     }
 
 
@@ -1196,7 +1197,8 @@ def main():
         if width < int(140 * scale) or height < int(24 * scale):
             return None
         frame = state.get("frame")
-        exclude_x0 = exclude_x1 = None
+        # 叠加条隐藏时屏幕上没有需要排除的内容
+        exclude_x0 = exclude_x1 = -1
         if state["visible"] and frame:
             exclude_x0 = frame["x"] - int(8 * scale)
             exclude_x1 = frame["x"] + frame["w"] + int(8 * scale)

@@ -64,7 +64,7 @@ function T([string]$zh, [string]$en) {
 # 新实例等待接手单实例互斥量。旧实例若仍连着同端口的新服务不会因请求失败退出，
 # 改为版本握手：/stats 返回 serverVersion，与脚本版本不一致的旧实例自行退出。
 # 等待窗口放宽到约 20 秒，覆盖旧实例静默探活（15 秒）才发现版本差异的情况。
-$script:ScriptVersion = "0.6.6"
+$script:ScriptVersion = "0.6.7"
 $mutex = New-Object System.Threading.Mutex($false, "Local\QoderTokenStatusOverlay_v1")
 $acquired = $false
 for ($i = 0; $i -lt 80 -and -not $acquired; $i++) {
@@ -288,7 +288,9 @@ public static class QtsCalib {
     }
     if (bestL < 0) return false;
     gapL = bestL;
-    gapR = bestR < 0 ? w : bestR;
+    // 右侧无簇时按窗口中线镜像左缘作为右界；若回退到条带右缘，叠加条会被推到右侧盖住右簇，
+    // 之后右簇始终落在排除区内，无法再被检测到
+    gapR = bestR < 0 ? Math.Min(w, 2 * midX - bestL) : bestR;
     return true;
   }
 }
@@ -851,6 +853,7 @@ function Complete-StatsFetch {
 # 截取主窗口底部条带（排除叠加窗自身区域），检测原生页脚行的中心与高度。
 # 成功返回 @{ RowCenterDip = ...; FontFactor = ... }，失败返回 $null。
 function Get-FooterCalibration([IntPtr]$ExcludeHwnd = [IntPtr]::Zero) {
+  $script:CalibReason = ""
   $qr = [QtsNative+RECT]::new()
   $or = [QtsNative+RECT]::new()
   if (-not [QtsNative]::GetWindowRect($script:QoderHwnd, [ref]$qr)) { return $null }
@@ -909,17 +912,17 @@ function Get-FooterCalibration([IntPtr]$ExcludeHwnd = [IntPtr]::Zero) {
   $gapR = -1
   $midX = [int](($qr.Left + $qr.Right) / 2) - $x0
   $ok = [QtsCalib]::Analyze($bytes, $w, $h, $stride, 3, $ex0, $ex1, $midX, $scale, [ref]$centerY, [ref]$bandHeight, [ref]$peak, [ref]$gapL, [ref]$gapR)
-  if (-not $ok) { return $null }
+  if (-not $ok) { $script:CalibReason = "no content band or centered text across window center"; return $null }
 
   $centerOffsetPx = ($stripBottomDip + $stripHeightDip) * $scale - $centerY
   $centerDip = $centerOffsetPx / $scale
   $heightDip = $bandHeight / $scale
   # 聊天页脚行的合理范围（排除设置页等非聊天页面的底部内容块）
-  if ($centerDip -lt 20 -or $centerDip -gt 46) { return $null }
-  if ($heightDip -lt 9 -or $heightDip -gt 19.5) { return $null }
+  if ($centerDip -lt 20 -or $centerDip -gt 46) { $script:CalibReason = ("row center {0:0.0} dip out of 20-46" -f $centerDip); return $null }
+  if ($heightDip -lt 9 -or $heightDip -gt 19.5) { $script:CalibReason = ("band height {0:0.0} dip out of 9-19.5" -f $heightDip); return $null }
   # 空隙须容下整条叠加条并两侧各留 16 DIP；叠加条自身遮出的假空隙（两侧仅 8 DIP）在此被排除
   $gapW = $gapR - $gapL
-  if ($gapW -lt $oW + [int](32 * $scale)) { return $null }
+  if ($gapW -lt $oW + [int](32 * $scale)) { $script:CalibReason = ("gap {0}-{1} ({2}px) narrower than bar {3}px + padding" -f $gapL, $gapR, $gapW, $oW); return $null }
   # 量化高度，避免 1px 抖动引起缩放反复变化；基准 13 DIP 文字带高约 12.8 DIP
   $quantized = [Math]::Round($heightDip * 2.0) / 2.0
   $factor = $quantized / 13.0
@@ -1053,7 +1056,8 @@ function Update-Position {
   # 通过页脚像素校准判断当前是否处于会话页面（替代跨进程 UIA 标题查询）
   if ([DateTime]::Now -ge $script:CalibNext -and -not $script:TipShown) {
     $cal = $null
-    try { $cal = Get-FooterCalibration $script:OverlayHwnd } catch {
+    # 叠加条隐藏时屏幕上没有需要排除的内容
+    try { $cal = Get-FooterCalibration $(if ($script:Visible) { $script:OverlayHwnd } else { [IntPtr]::Zero }) } catch {
       $cal = $null
       if ($script:CalibLogs -lt 6) { $script:CalibLogs++; Write-Dbg "calib error: $($_.Exception.Message)" }
     }
@@ -1082,7 +1086,7 @@ function Update-Position {
     } else {
       if ($script:FooterDetected -and $script:CalibLogs -lt 12) {
         $script:CalibLogs++
-        Write-Dbg ("calib: footer not detected (centerDip/band out of range, no gap or gap too narrow)")
+        Write-Dbg ("calib: footer not detected: " + $script:CalibReason)
       }
       $script:FooterDetected = $false
       $script:CalibPending = $null

@@ -880,7 +880,8 @@ function run(argv) {
       i0 = i1 + 1;
     }
     if (bestL < 0) return { ok: false, reason: "nofooter" };
-    return { ok: true, centerY: bestCenter, gapL: bestL, gapR: bestR < 0 ? strip.w : bestR };
+    // 右侧无簇时按窗口中线镜像左缘；回退到条带右缘会让叠加条盖住右簇且无法自纠
+    return { ok: true, centerY: bestCenter, gapL: bestL, gapR: bestR < 0 ? Math.min(strip.w, 2 * strip.midCol - bestL) : bestR };
   }
 
   function maybeCalibrate(win) {

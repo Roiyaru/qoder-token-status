@@ -1,1 +1,1 @@
-3a4340d3e1334238d5102c129b6d8ecc4000ed3e867659f872687d7428fbac15 *qoder-token-status-0.6.6.zip
+ab6b485b35ae0a24802fa51fe37141d6df6bdd14acc42148e444abae8c4a4764 *qoder-token-status-0.6.7.zip
