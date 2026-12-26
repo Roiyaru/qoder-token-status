@@ -119,11 +119,11 @@ function updateStaticTexts() {
   els.panelTitle.textContent = T("Token 状态栏", "Token Status Bar");
   els.panelSub.textContent = T(
     "本地项目会话 · 每分钟自动刷新 · 静止会话复用上次活跃数据",
-    "Local project sessions · Refreshes every minute · Idle sessions reuse last active data",
+    "Local project sessions · Auto-refresh every minute · Idle sessions reuse their last active data",
   );
   els.panelDisclaimer.textContent = T(
     "所有数据来源本地简易统计，仅供参考，如有错误，具体调用数据以服务提供方后台数据为准。",
-    "All data comes from simple local estimation and is for reference only. If there are discrepancies, refer to the service provider's backend data.",
+    "All data is estimated locally for reference only. If there are discrepancies, refer to the service provider's backend data.",
   );
   els.panelLoading.textContent = T("正在读取本地项目会话…", "Loading local project sessions…");
   els.panelEmpty.textContent = T("暂无本地项目会话数据", "No local project session data");
@@ -135,7 +135,7 @@ function updateStaticTexts() {
   els.totalSeg.title = T("累计 token 与缓存命中率", "Total tokens & cache hit rate");
   els.ctxSeg.title = T("上下文占用", "Context usage");
   els.bar.setAttribute?.("aria-label", T("当前会话 Token 状态", "Current session token status"));
-  els.panel.setAttribute?.("aria-label", T("本地项目会话 Token 状态", "Local project session token status"));
+  els.panel.setAttribute?.("aria-label", T("本地项目会话 Token 状态", "Token status for local project sessions"));
 }
 
 function normalizeStats(stats) {
@@ -288,7 +288,7 @@ function renderSingle(stats) {
       : T(`；最近一轮 ${n.ttftTxt}`, `; latest ${n.ttftTxt}`);
   els.speedSeg.title = T(
     `本会话 ${n.turns} 轮 · ${n.steps} 步；输出速度约 ${n.speedTxt} tok/s（本地估算）；首字延迟：最近一轮从提问到首个模型输出的耗时（本地估算）${ttftDetail}`,
-    `This session: ${n.turns} turns · ${n.steps} steps; output speed ≈ ${n.speedTxt} tok/s (local estimate); time to first token: elapsed from prompt to first model output for the latest turn (local estimate)${ttftDetail}`,
+    `This session: ${n.turns} turns · ${n.steps} steps; output speed ≈ ${n.speedTxt} tok/s (local estimate); time to first token (latest turn, local estimate)${ttftDetail}`,
   );
   els.totalSeg.title = T(
     `累计 ${fmtTokens(n.totalTokens)} tokens${stats.totalTokensEstimated ? "（进行中轮次为本地估算）" : ""}；缓存命中率 ${n.cacheTxt}`,
@@ -333,7 +333,7 @@ function statCardsHTML(detail) {
       T("Token 合计 · 全部", "Total Tokens · All"),
       fmtTokens(detail.totalTokens),
       "",
-      T(`总缓存 ${cachedTxt} · 命中 ${rate}%`, `Total cache ${cachedTxt} · Hit ${rate}%`),
+      T(`总缓存 ${cachedTxt} · 命中 ${rate}%`, `Total cache ${cachedTxt} · Hit rate ${rate}%`),
     ),
     card(
       "output",
@@ -347,7 +347,7 @@ function statCardsHTML(detail) {
       T("输入 Token", "Input Tokens"),
       fmtTokens(detail.inputTokens),
       "",
-      T(`输入缓存 ${cachedTxt} · 命中 ${rate}%`, `Input cache ${cachedTxt} · Hit ${rate}%`),
+      T(`输入缓存 ${cachedTxt} · 命中 ${rate}%`, `Input cache ${cachedTxt} · Hit rate ${rate}%`),
     ),
     card("requests", T("请求总次数", "Total Prompts"), turns, T("次", ""), T("用户提问轮次", "User prompt turns")),
     card("requests", T("请求总步数", "Total Steps"), steps, T("步", ""), T("模型调用步数", "Model call steps")),
@@ -356,7 +356,7 @@ function statCardsHTML(detail) {
       T("上下文压缩次数", "Context Compactions"),
       compactions,
       T("次", ""),
-      T("会话上下文被压缩/摘要的次数", "Times session context was compacted"),
+      T("会话上下文被压缩/摘要的次数", "Times the session context was compacted"),
     ),
     card(
       "speed",
@@ -422,7 +422,53 @@ function sessionDetailHTML(item) {
   const time = sessionTimeText(item);
   return (
     statCardsHTML(detail) +
-    `<div class="detail-foot">${escapeHtml(T("本次会话汇总", "This session summary"))}${time ? ` · ${escapeHtml(time)}` : ""}</div>`
+    `<div class="detail-foot">${escapeHtml(T("本次会话汇总", "Session summary"))}${time ? ` · ${escapeHtml(time)}` : ""}</div>`
+  );
+}
+
+function teamIdOf(item) {
+  return typeof item?.teamId === "string" ? item.teamId.trim() : "";
+}
+
+// 同一项目内共享 teamId 的会话聚成协作组，cluster 放在该团队首次出现的位置；
+// 主会话（teamRole === "leader"）排第一，其余成员保持原有相对顺序。
+function clusterGroupItems(items) {
+  const counts = new Map();
+  for (const item of items) {
+    const teamId = teamIdOf(item);
+    if (teamId) counts.set(teamId, (counts.get(teamId) || 0) + 1);
+  }
+  const emitted = new Set();
+  const clusters = [];
+  for (const item of items) {
+    const teamId = teamIdOf(item);
+    if (!teamId || (counts.get(teamId) || 0) < 2) {
+      clusters.push({ teamId: null, items: [item] });
+      continue;
+    }
+    if (emitted.has(teamId)) continue;
+    emitted.add(teamId);
+    const teamItems = items.filter((other) => teamIdOf(other) === teamId);
+    const leader = teamItems.find((other) => other.teamRole === "leader");
+    const ordered = leader ? [leader, ...teamItems.filter((other) => other !== leader)] : teamItems;
+    clusters.push({ teamId, items: ordered });
+  }
+  return clusters;
+}
+
+function teamHeaderHTML(cluster) {
+  const leader = cluster.items.find((item) => item.teamRole === "leader");
+  if (!leader) return "";
+  const teamName =
+    cluster.items
+      .map((item) => (typeof item.teamName === "string" ? item.teamName.trim() : ""))
+      .find(Boolean) || "";
+  const count = cluster.items.length;
+  const countLabel = T(`${count} 个会话`, `${count} ${count === 1 ? "session" : "sessions"}`);
+  const meta = teamName ? `${teamName} · ${countLabel}` : countLabel;
+  return (
+    `<div class="team-head"><span class="team-title">${escapeHtml(T("多模型协作会话", "Multi-model collaboration session"))}</span>` +
+    `<span class="team-meta">${escapeHtml(meta)}</span></div>`
   );
 }
 
@@ -452,6 +498,28 @@ function renderList() {
     groups.get(key).items.push(item);
   }
 
+  const sessionCardHTML = (item, teamHead = "") => {
+    const title = item.title || T(`会话 ${String(item.sessionId || "").slice(0, 8)}`, `Session ${String(item.sessionId || "").slice(0, 8)}`);
+    const badge = item.current
+      ? `<span class="badge current">${escapeHtml(T("当前", "Current"))}</span>`
+      : item.active
+        ? `<span class="badge active">${escapeHtml(T("活跃中", "Active"))}</span>`
+        : `<span class="badge idle">${escapeHtml(T("未活跃", "Idle"))}</span>`;
+    const time = sessionTimeText(item);
+    const sessionKey = String(item.sessionId || "");
+    const sessionOpen = sessionKey && openSessions.has(sessionKey);
+    let card =
+      `<article class="session${item.current ? " current" : ""}${sessionOpen ? " open" : ""}" ` +
+      `role="button" tabindex="0" data-session-key="${escapeHtml(sessionKey)}" ` +
+      `aria-expanded="${sessionOpen ? "true" : "false"}" title="${escapeHtml(T("点击查看该会话汇总", "Click to view this session summary"))}">`;
+    if (teamHead) card += teamHead;
+    card += `<div class="session-top"><span class="session-title">${escapeHtml(title)}</span>${badge}`;
+    if (time) card += `<span class="session-time">${escapeHtml(time)}</span>`;
+    card += `</div>${barHTML(item)}</article>`;
+    if (sessionOpen) card += `<div class="project-detail session-detail">${sessionDetailHTML(item)}</div>`;
+    return card;
+  };
+
   let html = "";
   for (const group of groups.values()) {
     const isOpen = openProjects.has(group.key);
@@ -464,24 +532,17 @@ function renderList() {
     const countLabel = T(`${group.items.length} 个会话`, `${group.items.length} ${group.items.length === 1 ? "session" : "sessions"}`);
     html += `<span class="group-count">${escapeHtml(countLabel)}</span></div>`;
     if (isOpen) html += `<div class="project-detail">${projectDetailHTML(group.key)}</div>`;
-    for (const item of group.items) {
-      const title = item.title || T(`会话 ${String(item.sessionId || "").slice(0, 8)}`, `Session ${String(item.sessionId || "").slice(0, 8)}`);
-      const badge = item.current
-        ? `<span class="badge current">${escapeHtml(T("当前", "Current"))}</span>`
-        : item.active
-          ? `<span class="badge active">${escapeHtml(T("活跃中", "Active"))}</span>`
-          : `<span class="badge idle">${escapeHtml(T("未活跃", "Idle"))}</span>`;
-      const time = sessionTimeText(item);
-      const sessionKey = String(item.sessionId || "");
-      const sessionOpen = sessionKey && openSessions.has(sessionKey);
-      html +=
-        `<article class="session${item.current ? " current" : ""}${sessionOpen ? " open" : ""}" ` +
-        `role="button" tabindex="0" data-session-key="${escapeHtml(sessionKey)}" ` +
-        `aria-expanded="${sessionOpen ? "true" : "false"}" title="${escapeHtml(T("点击查看该会话汇总", "Click to view this session summary"))}">`;
-      html += `<div class="session-top"><span class="session-title">${escapeHtml(title)}</span>${badge}`;
-      if (time) html += `<span class="session-time">${escapeHtml(time)}</span>`;
-      html += `</div>${barHTML(item)}</article>`;
-      if (sessionOpen) html += `<div class="project-detail session-detail">${sessionDetailHTML(item)}</div>`;
+    for (const cluster of clusterGroupItems(group.items)) {
+      if (cluster.teamId) {
+        const header = teamHeaderHTML(cluster);
+        html += `<div class="team-group" data-team-id="${escapeHtml(cluster.teamId)}">`;
+        cluster.items.forEach((item, index) => {
+          html += sessionCardHTML(item, index === 0 ? header : "");
+        });
+        html += `</div>`;
+      } else {
+        html += sessionCardHTML(cluster.items[0]);
+      }
     }
     html += `</section>`;
   }
@@ -699,7 +760,7 @@ if (window.parent === window) {
 } else {
   request("ui/initialize", {
     protocolVersion: "2026-01-26",
-    appInfo: { name: "qoder-token-status", version: "0.6.8" },
+    appInfo: { name: "qoder-token-status", version: "0.6.9" },
     appCapabilities: { availableDisplayModes: ["inline", "fullscreen"] },
   })
     .then((result) => {

@@ -19,7 +19,7 @@ import {
   resolveOverlay,
 } from "../server/adapters.mjs";
 import { evaluateRefreshState, resolveRefreshConfig, statsSignature } from "../server/refresh-policy.mjs";
-import { parseTranscriptFile, parseTranscriptText } from "../server/stats.mjs";
+import { parseTeamContext, parseTranscriptFile, parseTranscriptText } from "../server/stats.mjs";
 import { resolveOverlayLaunch } from "../server/overlay.mjs";
 
 const serverPath = fileURLToPath(new URL("../server/index.mjs", import.meta.url));
@@ -395,6 +395,286 @@ for (const rel of runtimeFiles) {
   await writeFile(file, text, "utf8");
   assert.deepEqual(parseTranscriptFile(file), parseTranscriptText(text), "edge fixture appended incremental parse matches text parse");
   await rm(dir, { recursive: true, force: true });
+}
+
+// 团队协作元数据解析：只返回可展示字段，安全处理缺失/损坏/超长/未知 role。
+{
+  const baseMembers = [
+    { id: "agent:default", name: "Qoder · lan", role: "leader" },
+    { id: "uuid-member-1", name: "软件开发专家团 · 全栈工程师", role: "member" },
+  ];
+  const leader = parseTeamContext(
+    JSON.stringify({
+      discussionTeamContext: {
+        discussionTeamId: "team-1",
+        teamProfileId: "profile-secret",
+        role: "leader",
+        currentMemberId: "agent:default",
+        memberIds: ["agent:default", "uuid-member-1"],
+        leaderInstructions: "internal instructions",
+        presentation: { name: "编程开发", members: baseMembers },
+      },
+      lastUsedAgent: { agentId: "agent:default" },
+    }),
+  );
+  assert.deepEqual(leader, {
+    teamId: "team-1",
+    teamRole: "leader",
+    teamName: "编程开发",
+    teamMemberName: "Qoder · lan",
+    teamMemberRole: "leader",
+  });
+  assert.deepEqual(
+    Object.keys(leader).sort(),
+    ["teamId", "teamMemberName", "teamMemberRole", "teamName", "teamRole"],
+    "only display-safe team fields are returned",
+  );
+  const leaderJson = JSON.stringify(leader);
+  for (const secret of ["profile-secret", "uuid-member-1", "internal instructions"]) {
+    assert.ok(!leaderJson.includes(secret), `team metadata must not expose ${secret}`);
+  }
+
+  const member = parseTeamContext({
+    discussionTeamContext: {
+      discussionTeamId: "team-1",
+      role: "member",
+      memberIds: ["agent:default", "uuid-member-1"],
+      presentation: { name: "编程开发", members: baseMembers },
+    },
+    lastUsedAgent: { agentId: "uuid-member-1" },
+  });
+  assert.deepEqual(member, {
+    teamId: "team-1",
+    teamRole: "member",
+    teamName: "编程开发",
+    teamMemberName: "软件开发专家团 · 全栈工程师",
+    teamMemberRole: "member",
+  });
+
+  // leader 的 lastUsedAgent 匹配不到时回退 presentation 中 role=leader 的成员
+  const leaderFallback = parseTeamContext({
+    discussionTeamContext: {
+      discussionTeamId: "team-1",
+      role: "leader",
+      presentation: { name: "编程开发", members: baseMembers },
+    },
+    lastUsedAgent: { agentId: "missing-agent" },
+  });
+  assert.equal(leaderFallback.teamMemberName, "Qoder · lan");
+  assert.equal(leaderFallback.teamMemberRole, "leader");
+
+  // member 匹配不到且无 leader 回退：名字为 null，角色回退 context.role
+  const memberUnmatched = parseTeamContext({
+    discussionTeamContext: {
+      discussionTeamId: "team-1",
+      role: "member",
+      presentation: { name: "编程开发", members: [baseMembers[0]] },
+    },
+    lastUsedAgent: { agentId: "missing-agent" },
+  });
+  assert.equal(memberUnmatched.teamMemberName, null);
+  assert.equal(memberUnmatched.teamMemberRole, "member");
+
+  // 缺失 presentation 仍返回 teamId/teamRole；teamId trim
+  const noPresentation = parseTeamContext(
+    JSON.stringify({ discussionTeamContext: { discussionTeamId: " team-2 ", role: "member" } }),
+  );
+  assert.deepEqual(noPresentation, {
+    teamId: "team-2",
+    teamRole: "member",
+    teamName: null,
+    teamMemberName: null,
+    teamMemberRole: "member",
+  });
+
+  // 未知 role 置 null；匹配项 role 未知时回退 context.role（同为未知则 null）
+  const unknownRole = parseTeamContext({
+    discussionTeamContext: {
+      discussionTeamId: "team-1",
+      role: "observer",
+      presentation: { name: "编程开发", members: [{ id: "a1", name: "外部成员", role: "observer" }] },
+    },
+    lastUsedAgent: { agentId: "a1" },
+  });
+  assert.equal(unknownRole.teamRole, null);
+  assert.equal(unknownRole.teamMemberName, "外部成员");
+  assert.equal(unknownRole.teamMemberRole, null);
+
+  // 超长值截断并 trim
+  const longName = `  ${"组".repeat(300)}  `;
+  const longMember = `  ${"成".repeat(300)}  `;
+  const truncated = parseTeamContext({
+    discussionTeamContext: {
+      discussionTeamId: `  ${"t".repeat(300)}  `,
+      role: "leader",
+      presentation: { name: longName, members: [{ id: "agent:default", name: longMember, role: "leader" }] },
+    },
+    lastUsedAgent: { agentId: "agent:default" },
+  });
+  assert.equal(truncated.teamId, "t".repeat(128));
+  assert.equal(truncated.teamName, "组".repeat(128));
+  assert.equal(truncated.teamMemberName, "成".repeat(128));
+  assert.equal(truncated.teamId.length, 128);
+  assert.equal(truncated.teamName.length, 128);
+  assert.equal(truncated.teamMemberName.length, 128);
+
+  // 损坏 JSON / 字段缺失 / 类型非法 / 空 teamId 均安全返回 null
+  for (const bad of [
+    null,
+    undefined,
+    "",
+    "{broken json",
+    "[]",
+    "{}",
+    JSON.stringify({ discussionTeamContext: null }),
+    JSON.stringify({ discussionTeamContext: "team" }),
+    JSON.stringify({ discussionTeamContext: { discussionTeamId: "" } }),
+    JSON.stringify({ discussionTeamContext: { discussionTeamId: "   " } }),
+    JSON.stringify({ discussionTeamContext: { discussionTeamId: 123, role: "leader" } }),
+  ]) {
+    assert.equal(parseTeamContext(bad), null, `invalid team context returns null: ${String(bad)}`);
+  }
+  const badPresentation = parseTeamContext({
+    discussionTeamContext: { discussionTeamId: "team-1", role: "member", presentation: "n/a" },
+  });
+  assert.deepEqual(badPresentation, {
+    teamId: "team-1",
+    teamRole: "member",
+    teamName: null,
+    teamMemberName: null,
+    teamMemberRole: "member",
+  });
+}
+
+// 团队元数据端到端（合成 App DB）：listProjectSessions/getSessionStats 返回安全团队字段，
+// 列表与单会话缓存指纹包含团队元数据，仅 teamName 变化也会触发重算。
+{
+  let DatabaseSync = null;
+  try {
+    ({ DatabaseSync } = await import("node:sqlite"));
+  } catch {
+    DatabaseSync = null;
+  }
+  if (DatabaseSync) {
+    const teamRoot = await mkdtemp(join(tmpdir(), "token-status-team-"));
+    const teamHome = join(teamRoot, "home");
+    const teamAppData = join(teamRoot, "appdata");
+    const projectDir = join(teamHome, "projects", "Team-Project");
+    await mkdir(projectDir, { recursive: true });
+    await mkdir(teamAppData, { recursive: true });
+    const transcript = JSON.stringify({ type: "runtime-config", contextWindow: 100000, model: "team-model" }) + "\n";
+    const ids = { leader: "team-sess-leader", member: "team-sess-member", normal: "team-sess-normal" };
+    for (const id of Object.values(ids)) await writeFile(join(projectDir, `${id}.jsonl`), transcript, "utf8");
+    const leaderExtra = (teamName) =>
+      JSON.stringify({
+        discussionTeamContext: {
+          discussionTeamId: "team-db-1",
+          role: "leader",
+          memberIds: ["agent:default", "member-1"],
+          leaderInstructions: "secret instructions",
+          presentation: {
+            name: teamName,
+            members: [
+              { id: "agent:default", name: "Qoder · lan", role: "leader" },
+              { id: "member-1", name: "成员 A", role: "member" },
+            ],
+          },
+        },
+        lastUsedAgent: { agentId: "agent:default" },
+      });
+    const memberExtra = JSON.stringify({
+      discussionTeamContext: {
+        discussionTeamId: "team-db-1",
+        role: "member",
+        presentation: {
+          name: "编程开发",
+          members: [
+            { id: "agent:default", name: "Qoder · lan", role: "leader" },
+            { id: "member-1", name: "成员 A", role: "member" },
+          ],
+        },
+      },
+      lastUsedAgent: { agentId: "member-1" },
+    });
+    const db = new DatabaseSync(join(teamAppData, "main.sqlite"));
+    db.exec(
+      "create table chat_sessions (session_id text primary key, title text, cwd text, updated_at integer, model text, extra_json text, deleted_at integer);" +
+        "create table chat_session_context_usage (session_id text, snapshot_json text);" +
+        "create table chat_session_messages (session_id text, role text, turn_total_tokens integer, turn_id text, sequence integer, is_compaction_boundary integer);" +
+        "create table app_settings (setting_key text, value_json text);" +
+        "create table chat_model_preferences (model_key text, context_window integer, reasoning_effort text);",
+    );
+    const insert = db.prepare(
+      "insert into chat_sessions (session_id, title, cwd, updated_at, model, extra_json, deleted_at) values (?, ?, ?, ?, ?, ?, null)",
+    );
+    const cwd = "C:\\Team\\Project";
+    insert.run(ids.leader, "主会话", cwd, 1767225600000, "team-model", leaderExtra("编程开发"));
+    insert.run(ids.member, "成员会话", cwd, 1767225500000, "team-model", memberExtra);
+    insert.run(ids.normal, "普通会话", cwd, 1767225400000, "team-model", JSON.stringify({ lastUsedAgent: { agentId: "x" } }));
+    const prevHome = process.env.QODER_TOKEN_STATUS_HOME;
+    const prevAppData = process.env.QODER_TOKEN_STATUS_APPDATA;
+    process.env.QODER_TOKEN_STATUS_HOME = teamHome;
+    process.env.QODER_TOKEN_STATUS_APPDATA = teamAppData;
+    try {
+      const freshStats = await import(`${new URL("../server/stats.mjs", import.meta.url).href}?team-db=${Date.now()}`);
+      const list1 = await freshStats.listProjectSessions({ limit: 20, currentSessionId: ids.leader, now: 1767225600000 });
+      assert.equal(list1.sessions.length, 3);
+      const byId = (list) => new Map(list.sessions.map((session) => [session.sessionId, session]));
+      const first = byId(list1);
+      const leaderSummary = first.get(ids.leader);
+      assert.equal(leaderSummary.teamId, "team-db-1");
+      assert.equal(leaderSummary.teamRole, "leader");
+      assert.equal(leaderSummary.teamName, "编程开发");
+      assert.equal(leaderSummary.teamMemberName, "Qoder · lan");
+      assert.equal(leaderSummary.teamMemberRole, "leader");
+      assert.equal(leaderSummary.cached, false);
+      assert.ok(!JSON.stringify(leaderSummary).includes("secret instructions"), "internal leader instructions never reach summaries");
+      const memberSummary = first.get(ids.member);
+      assert.equal(memberSummary.teamId, "team-db-1");
+      assert.equal(memberSummary.teamRole, "member");
+      assert.equal(memberSummary.teamMemberName, "成员 A");
+      assert.equal(memberSummary.teamMemberRole, "member");
+      const normalSummary = first.get(ids.normal);
+      assert.equal(normalSummary.teamId, null);
+      assert.equal(normalSummary.teamRole, null);
+      assert.equal(normalSummary.teamName, null);
+      assert.equal(normalSummary.teamMemberName, null);
+      assert.equal(normalSummary.teamMemberRole, null);
+
+      const list2 = await freshStats.listProjectSessions({ limit: 20, currentSessionId: ids.leader, now: 1767225600000 });
+      assert.equal(byId(list2).get(ids.leader).cached, true, "unchanged team session summary reuses cache");
+
+      // 仅团队元数据变化（updated_at 与转录未变）也必须让列表/单会话缓存失效
+      db.prepare("update chat_sessions set extra_json = ? where session_id = ?").run(leaderExtra("新团队名"), ids.leader);
+      const list3 = await freshStats.listProjectSessions({ limit: 20, currentSessionId: ids.leader, now: 1767225600000 });
+      const leader3 = byId(list3).get(ids.leader);
+      assert.equal(leader3.cached, false, "team metadata change invalidates list summary cache");
+      assert.equal(leader3.teamName, "新团队名");
+      assert.equal(byId(list3).get(ids.member).cached, true, "unchanged member summary still reuses cache");
+
+      const stats1 = await freshStats.getSessionStats(ids.leader);
+      assert.equal(stats1.teamId, "team-db-1");
+      assert.equal(stats1.teamName, "新团队名");
+      assert.equal(stats1.cached, false);
+      const stats2 = await freshStats.getSessionStats(ids.leader);
+      assert.equal(stats2.cached, true);
+      db.prepare("update chat_sessions set extra_json = ? where session_id = ?").run(leaderExtra("再次变更"), ids.leader);
+      const stats3 = await freshStats.getSessionStats(ids.leader);
+      assert.equal(stats3.cached, false, "team metadata change invalidates single-session cache");
+      assert.equal(stats3.teamName, "再次变更");
+    } finally {
+      if (prevHome === undefined) delete process.env.QODER_TOKEN_STATUS_HOME;
+      else process.env.QODER_TOKEN_STATUS_HOME = prevHome;
+      if (prevAppData === undefined) delete process.env.QODER_TOKEN_STATUS_APPDATA;
+      else process.env.QODER_TOKEN_STATUS_APPDATA = prevAppData;
+      try {
+        db.close();
+      } catch {
+        // ignore
+      }
+      await rm(teamRoot, { recursive: true, force: true });
+    }
+  }
 }
 
 // 刷新策略：页面合计数按分钟；叠加条实时 3 秒；任务静默 30 秒停止实时刷新仅 15 秒探活；
@@ -787,6 +1067,11 @@ try {
   assert.equal(first1.ttftMs, 2000);
   assert.equal(first1.ttftAvgMs, 1750);
   assert.equal(first1.ttftSamples, 2);
+  assert.equal(first1.teamId, null, "fallback without app database exposes null team metadata");
+  assert.equal(first1.teamRole, null);
+  assert.equal(first1.teamName, null);
+  assert.equal(first1.teamMemberName, null);
+  assert.equal(first1.teamMemberRole, null);
   assert.ok(first1.tokPerSec > 0);
   assert.ok(first1.totalTokens > 0);
   assert.match(first1.title, /^会话 sess-smo/);
@@ -915,12 +1200,19 @@ try {
       style: {},
       title: "",
       hidden: selector === "#error",
+      attributes: new Map(),
       handlers: new Map(),
       addEventListener(name, fn) {
         this.handlers.set(name, fn);
       },
       removeEventListener(name) {
         this.handlers.delete(name);
+      },
+      setAttribute(name, value) {
+        this.attributes.set(name, String(value));
+      },
+      getAttribute(name) {
+        return this.attributes.has(name) ? this.attributes.get(name) : null;
       },
       getBoundingClientRect() {
         return { height: 36 };
@@ -1069,6 +1361,40 @@ try {
   assert.notEqual(listPoll.id, secondPoll.id);
   assert.equal(listPoll.params.name, "token_status_sessions");
   assert.equal(JSON.stringify(listPoll.params.arguments), JSON.stringify({ sessionId }));
+  const listSession = (overrides = {}) => ({
+    project: "Team-Project",
+    projectPath: "D:\\Demo\\Team",
+    turns: 1,
+    steps: 2,
+    tokPerSec: 20,
+    ttftMs: 1200,
+    ttftAvgMs: 1200,
+    ttftSamples: 1,
+    totalTokens: 2000,
+    inputTokens: 1800,
+    outputTokens: 200,
+    cachedTokens: 1000,
+    stepSpeedMin: 10,
+    stepSpeedMax: 30,
+    compactionCount: 0,
+    totalTokensEstimated: false,
+    cacheHit: 0.5,
+    contextPercent: 0.3,
+    contextTokens: 30000,
+    contextWindow: 100000,
+    modelDisplay: "DeepSeek-Flash",
+    reasoningEffort: "low",
+    modelSwitched: false,
+    current: false,
+    active: false,
+    cached: true,
+    teamId: null,
+    teamRole: null,
+    teamName: null,
+    teamMemberName: null,
+    teamMemberRole: null,
+    ...overrides,
+  });
   const listSample = {
     appearance: "dark",
     currentSessionId: sessionId,
@@ -1137,6 +1463,92 @@ try {
         active: false,
         cached: true,
       },
+      listSession({
+        sessionId: "team-leader",
+        title: "主会话：多模型协作",
+        updatedAt: "2025-12-30T12:00:00.000Z",
+        turns: 4,
+        steps: 80,
+        tokPerSec: 138,
+        ttftMs: 2600,
+        ttftAvgMs: 2500,
+        ttftSamples: 4,
+        totalTokens: 1000000,
+        inputTokens: 950000,
+        outputTokens: 50000,
+        cachedTokens: 900000,
+        modelDisplay: "DeepSeek-V4.1-Flash-1214",
+        reasoningEffort: "high",
+        teamId: "team-alpha",
+        teamRole: "leader",
+        teamName: "编程开发",
+        teamMemberName: "Qoder · lan",
+        teamMemberRole: "leader",
+      }),
+      listSession({
+        sessionId: "team-normal-1",
+        title: "普通会话一",
+        updatedAt: "2025-12-30T11:50:00.000Z",
+      }),
+      listSession({
+        sessionId: "team-member-a",
+        title: "审查 TTFT 改动",
+        updatedAt: "2025-12-30T11:40:00.000Z",
+        modelDisplay: "Qwen4.0-Max",
+        reasoningEffort: "high",
+        teamId: "team-alpha",
+        teamRole: "member",
+        teamName: "编程开发",
+        teamMemberName: "软件开发专家团 · 代码审查员",
+        teamMemberRole: "member",
+      }),
+      listSession({
+        sessionId: "team-normal-2",
+        title: "普通会话二",
+        updatedAt: "2025-12-30T11:30:00.000Z",
+      }),
+      listSession({
+        sessionId: "team-member-b",
+        title: "新增首字延迟 TTFT 功能",
+        updatedAt: "2025-12-30T11:20:00.000Z",
+        modelDisplay: "GLM5.4",
+        reasoningEffort: "high",
+        teamId: "team-alpha",
+        teamRole: "member",
+        teamName: "编程开发",
+        teamMemberName: "软件开发专家团 · 全栈工程师",
+        teamMemberRole: "member",
+      }),
+      listSession({
+        sessionId: "team-xss-leader",
+        title: "XSS 主会话",
+        updatedAt: "2025-12-30T11:10:00.000Z",
+        teamId: 'team<&"',
+        teamRole: "leader",
+        teamName: "研发<组>",
+        teamMemberName: "主<成员>",
+        teamMemberRole: "leader",
+      }),
+      listSession({
+        sessionId: "team-xss-member",
+        title: "XSS 成员会话",
+        updatedAt: "2025-12-30T11:00:00.000Z",
+        teamId: 'team<&"',
+        teamRole: "member",
+        teamName: "研发<组>",
+        teamMemberName: "成<员>",
+        teamMemberRole: "member",
+      }),
+      listSession({
+        sessionId: "team-solo",
+        title: "单会话团队标记",
+        updatedAt: "2025-12-30T10:50:00.000Z",
+        teamId: "team-solo",
+        teamRole: "leader",
+        teamName: "孤立团队",
+        teamMemberName: "独自成员",
+        teamMemberRole: "leader",
+      }),
     ],
   };
   deliver({ id: listPoll.id, result: { content: [{ type: "text", text: "ok" }], structuredContent: listSample } });
@@ -1161,9 +1573,139 @@ try {
   assert.ok(!listHtml.includes("<b>"), "session titles are escaped");
   assert.equal(node("#panel-empty").hidden, true);
 
+  // 团队协作会话：同 teamId 聚类、主会话置顶、左侧色带与组标题、XSS 转义、单会话不套组。
+  const extractDivBlock = (source, start) => {
+    const tagRe = /<\/?div\b[^>]*>/g;
+    tagRe.lastIndex = start;
+    let depth = 0;
+    let match;
+    while ((match = tagRe.exec(source))) {
+      depth += match[0].startsWith("</") ? -1 : 1;
+      if (depth === 0) return { html: source.slice(start, tagRe.lastIndex), end: tagRe.lastIndex };
+    }
+    return null;
+  };
+  assert.match(inline.text, /\.team-group\s*\{[\s\S]*?padding-left:\s*16px/, "team group indents cards from the left band");
+  assert.match(
+    inline.text,
+    /\.team-group::before\s*\{[\s\S]*?width:\s*3px[\s\S]*?background:\s*var\(--accent\)/,
+    "team group draws a 3px accent vertical band",
+  );
+  // 英文/窄屏自适应 CSS 关键规则
+  assert.match(inline.text, /\.panel-head > div\s*\{[^}]*max-width:\s*520px/, "panel header text width is capped for readable English copy");
+  assert.match(
+    inline.text,
+    /\.team-head\s*\{[^}]*flex-wrap:\s*wrap[^}]*column-gap:\s*8px[^}]*row-gap:\s*2px/,
+    "team head wraps title and meta on narrow screens",
+  );
+  assert.match(
+    inline.text,
+    /\.team-title\s*\{[^}]*flex:\s*0 1 auto[^}]*white-space:\s*normal[^}]*overflow-wrap:\s*anywhere/,
+    "team title can wrap safely on narrow screens",
+  );
+  assert.match(inline.text, /\.team-meta\s*\{[^}]*flex:\s*1 1 140px/, "team meta wraps below the title and keeps its own width");
+  assert.match(
+    inline.text,
+    /@media\s*\(max-width:\s*520px\)\s*\{[\s\S]*?\.session-top\s*\{[^}]*flex-wrap:\s*wrap/,
+    "narrow session header wraps title/badge and time onto two rows",
+  );
+  assert.match(
+    inline.text,
+    /@media\s*\(max-width:\s*520px\)\s*\{[\s\S]*?\.session-title\s*\{[^}]*-webkit-line-clamp:\s*2[^}]*\}/,
+    "narrow session title clamps to two lines",
+  );
+  assert.match(
+    inline.text,
+    /@media\s*\(max-width:\s*520px\)\s*\{[\s\S]*?\.session-time\s*\{[^}]*flex:\s*0 0 100%[^}]*margin-left:\s*0[^}]*\}/,
+    "narrow session time occupies its own row",
+  );
+  assert.match(
+    inline.text,
+    /@media\s*\(max-width:\s*380px\)\s*\{[\s\S]*?\.session \.bar\s*\{[^}]*white-space:\s*normal/,
+    "ultra-narrow session bars can wrap text safely",
+  );
+  assert.match(
+    inline.text,
+    /@media\s*\(max-width:\s*380px\)\s*\{[\s\S]*?\.session \.bar \.seg > span\s*\{[^}]*white-space:\s*normal[^}]*overflow-wrap:\s*anywhere/,
+    "ultra-narrow bar segments wrap at spaces without overflow",
+  );
+  const teamStart = listHtml.indexOf('<div class="team-group" data-team-id="team-alpha">');
+  assert.ok(teamStart !== -1, "team sessions are wrapped in a team-group");
+  const teamBlock = extractDivBlock(listHtml, teamStart);
+  assert.ok(teamBlock, "team group div is balanced");
+  assert.match(
+    teamBlock.html,
+    /<div class="team-head"><span class="team-title">多模型协作会话<\/span><span class="team-meta">编程开发 · 3 个会话<\/span><\/div><div class="session-top">/,
+    "leader card shows collaboration title and meta above session-top",
+  );
+  const teamKeys = [...teamBlock.html.matchAll(/data-session-key="([^"]+)"/g)].map((match) => match[1]);
+  assert.deepEqual(teamKeys, ["team-leader", "team-member-a", "team-member-b"], "leader first, members keep original relative order");
+  assert.ok(
+    !teamBlock.html.includes("team-normal-1") && !teamBlock.html.includes("team-normal-2"),
+    "ordinary sessions stay outside the team group",
+  );
+  const keyIndex = (key) => listHtml.indexOf(`data-session-key="${key}"`);
+  assert.ok(keyIndex("team-normal-1") > teamBlock.end, "ordinary session after the team group remains a standalone card");
+  assert.ok(keyIndex("team-normal-2") > keyIndex("team-normal-1"), "ordinary sessions keep their original relative order");
+  assert.ok(!listHtml.includes("软件开发专家团 · 全栈工程师"), "member names are not rendered as extra noise");
+  assert.equal((listHtml.match(/<div class="team-group"/g) || []).length, 2, "only multi-session teams are grouped");
+
+  const xssStart = listHtml.indexOf('<div class="team-group" data-team-id="team&lt;&amp;&quot;">');
+  assert.ok(xssStart !== -1, "teamId is escaped in data-team-id");
+  const xssBlock = extractDivBlock(listHtml, xssStart);
+  assert.ok(xssBlock);
+  assert.match(xssBlock.html, /研发&lt;组&gt; · 2 个会话/, "teamName is escaped in meta");
+  assert.ok(!listHtml.includes('data-team-id="team<&"'), "raw teamId is not injected into attributes");
+  assert.ok(!listHtml.includes("研发<组>"), "raw teamName is not injected into HTML");
+  const soloIdx = keyIndex("team-solo");
+  assert.ok(soloIdx > xssStart, "single team session remains in normal order");
+  const soloArticleStart = listHtml.lastIndexOf("<article", soloIdx);
+  const soloArticle = listHtml.slice(soloArticleStart, listHtml.indexOf("</article>", soloIdx));
+  assert.ok(!soloArticle.includes("team-head"), "single-session team id is not wrapped with a team header");
+  assert.ok(!listHtml.includes("孤立团队"), "single-session team meta is not rendered");
+
   // Clicking a project header expands its detailed aggregate cards.
   const clickHandler = node("#sessions").handlers.get("click");
   assert.ok(clickHandler, "session list handles project clicks");
+
+  // 团队会话展开：点击主会话、键盘展开成员会话，明细仍位于协作组色带内。
+  clickHandler({
+    target: {
+      closest: (selector) => (selector === "[data-session-key]" ? { dataset: { sessionKey: "team-leader" } } : null),
+    },
+  });
+  await flush();
+  const keydownHandler = node("#sessions").handlers.get("keydown");
+  assert.ok(keydownHandler, "session list handles keyboard session expansion");
+  keydownHandler({
+    key: "Enter",
+    target: {
+      closest: (selector) => (selector === "[data-session-key]" ? { dataset: { sessionKey: "team-member-a" } } : null),
+    },
+    preventDefault() {},
+  });
+  await flush();
+  const teamOpenHtml = node("#sessions").innerHTML;
+  const openTeamStart = teamOpenHtml.indexOf('<div class="team-group" data-team-id="team-alpha">');
+  const openTeamBlock = extractDivBlock(teamOpenHtml, openTeamStart);
+  assert.ok(openTeamBlock, "expanded team group div is balanced");
+  assert.deepEqual(
+    [...openTeamBlock.html.matchAll(/data-session-key="([^"]+)"/g)].map((match) => match[1]),
+    ["team-leader", "team-member-a", "team-member-b"],
+    "expanding sessions does not break team grouping order",
+  );
+  assert.match(
+    openTeamBlock.html,
+    /data-session-key="team-leader"[\s\S]*?<\/article><div class="project-detail session-detail">[\s\S]*?本次会话汇总/,
+    "leader detail follows the leader card inside the team group",
+  );
+  assert.match(
+    openTeamBlock.html,
+    /data-session-key="team-member-a"[\s\S]*?<\/article><div class="project-detail session-detail">[\s\S]*?本次会话汇总/,
+    "member detail follows the member card inside the team group",
+  );
+  assert.equal((openTeamBlock.html.match(/session-detail/g) || []).length, 2, "both details stay inside the team group");
+
   clickHandler({ target: { closest: () => ({ dataset: { projectKey: "D:\\Demo\\Project" } }) } });
   await flush();
   const projectPoll = sent.filter((message) => message.method === "tools/call").at(-1);
@@ -1253,17 +1795,34 @@ try {
   assert.equal(document.documentElement.lang, "en");
   assert.equal(document.title, "Token Status Bar");
   assert.equal(node("#panel-title").textContent, "Token Status Bar");
-  assert.match(node("#panel-disclaimer").textContent, /All data comes from simple local estimation/);
+  assert.equal(
+    node("#panel-sub").textContent,
+    "Local project sessions · Auto-refresh every minute · Idle sessions reuse their last active data",
+  );
+  assert.equal(
+    node("#panel-disclaimer").textContent,
+    "All data is estimated locally for reference only. If there are discrepancies, refer to the service provider's backend data.",
+  );
+  assert.equal(node("#panel").getAttribute("aria-label"), "Token status for local project sessions");
   const enHtml = node("#sessions").innerHTML;
   assert.match(enHtml, /Total Tokens · All/);
   assert.match(enHtml, /Context Compactions/);
+  assert.match(enHtml, /Total cache 45\.5M · Hit rate 99%/, "English total cache card uses Hit rate");
+  assert.match(enHtml, /Input cache 45\.5M · Hit rate 99%/, "English input cache card uses Hit rate");
+  assert.match(enHtml, /Times the session context was compacted/, "English compaction card sub text is natural");
   assert.match(enHtml, /Last active \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/);
   assert.match(enHtml, /Current/);
   assert.match(enHtml, /Idle/);
-  assert.match(enHtml, /This session summary/);
+  assert.match(enHtml, /Session summary/);
+  assert.ok(!enHtml.includes("This session summary"), "English session detail no longer uses This session summary");
   assert.match(enHtml, /This project: 2 local sessions/);
   assert.match(enHtml, /DeepSeek-V4\.1-Flash-1214[\s\S]*High/);
   assert.match(enHtml, /Model switched during this task/);
+  assert.match(enHtml, /Multi-model collaboration session/, "English collaboration title");
+  assert.match(enHtml, /编程开发 · 3 sessions/, "team name stays untranslated while session count is translated");
+  assert.match(enHtml, /研发&lt;组&gt; · 2 sessions/);
+  assert.ok(!enHtml.includes("多模型协作会话"), "Chinese collaboration title is replaced in English UI");
+  assert.ok(!enHtml.includes("3 个会话"), "Chinese session count is translated in English UI");
   assert.match(enHtml, /TTFT 2\.6s/, "English session list uses TTFT label");
   assert.match(enHtml, /TTFT —/, "English session list shows TTFT placeholder");
   assert.equal(node("#lbl-ttft").textContent, "TTFT", "inline label switches to English");
@@ -1306,7 +1865,7 @@ try {
   assert.equal(events.size, 0, "window listeners removed on teardown");
 
   console.log(
-    "Passed: MCP tools/resources, argument validation, transcript metrics fixture, TTFT parsing/aggregation boundaries, local project session list and idle snapshot cache, project detail aggregate, entrypoints, page handshake, initial render, minute-level polling with unchanged-DOM skip, fullscreen session list and project detail expansion, TTFT display/placeholder in inline and list views, error state, theme/fullscreen handling, teardown cleanup, latest-stable runtime adapters (PowerShell 7 only / macOS 12+ JXA / Linux Python 3.10+ GTK 3.24+ X11), the future-version adapter hook, the 3-second live bar / 30-second idle stop / task-switch refresh policy, the Linux X11 footer-calibration algorithm, and three-platform overlay TTFT wiring.",
+    "Passed: MCP tools/resources, argument validation, transcript metrics fixture, TTFT parsing/aggregation boundaries, team collaboration metadata parsing and synthetic App DB cache invalidation, local project session list and idle snapshot cache, project detail aggregate, entrypoints, page handshake, initial render, minute-level polling with unchanged-DOM skip, fullscreen session list with team collaboration grouping/left band/title/escaping and project detail expansion, TTFT display/placeholder in inline and list views, error state, theme/fullscreen handling, teardown cleanup, latest-stable runtime adapters (PowerShell 7 only / macOS 12+ JXA / Linux Python 3.10+ GTK 3.24+ X11), the future-version adapter hook, the 3-second live bar / 30-second idle stop / task-switch refresh policy, the Linux X11 footer-calibration algorithm, and three-platform overlay TTFT wiring.",
   );
 } finally {
   for (const item of pending.values()) clearTimeout(item.timer);

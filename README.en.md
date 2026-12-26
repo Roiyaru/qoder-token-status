@@ -11,7 +11,7 @@
 [![Install on Qoder Marketplace](https://img.shields.io/badge/Qoder%20Marketplace-Install%20Plugin-2ea44f?style=for-the-badge)](https://qoder.cn/marketplace/plugin?id=f8cfcb0c-9023-4fc5-b432-c9c0583ea684)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-0.6.8-blue.svg)](dist/qoder-token-status-0.6.8.zip)
+[![Version](https://img.shields.io/badge/version-0.6.9-blue.svg)](dist/qoder-token-status-0.6.9.zip)
 [![Platform](https://img.shields.io/badge/Qoder%20CN-Desktop%20%C2%B7%20Windows%20%C2%B7%20macOS%20%C2%B7%20Linux-lightgrey.svg)](#compatibility-and-limitations)
 [![Local only](https://img.shields.io/badge/network-localhost%20only-success.svg)](#privacy-and-network)
 
@@ -71,10 +71,12 @@
   - The first-segment tooltip on all three overlays uses a compact single-line wording: `Session turns/steps/speed & TTFT (local estimate); latest X · avg Y (N turns)` with samples, or `Session turns/steps/speed & TTFT (local estimate); no TTFT samples yet` without (Chinese equivalents `本会话的轮/步/输出速度与首字延迟（本地估算）；最近 X · 平均 Y（N 轮）` / `…；暂无首字记录`); the inline page card title keeps the detailed explanation (native browser `title` wraps automatically). Shown consistently on all three overlays, the inline page card and the sidebar session list.
 - **Local project session overview (sidebar view)**
   - Lists local opened project sessions by project: project, session title, last active time (system local timezone with date), turns/steps, tok/s, time to first token (TTFT), total tokens, cache hit rate and context usage; the current session is highlighted in the list and the project list is centered.
+  - **Team collaboration session grouping**: within the same project, the leader session and member sessions sharing `discussionTeamContext.discussionTeamId` are clustered into one collaboration group at the team's first occurrence; the leader comes first while other members and ordinary sessions keep their original relative order. A left vertical accent band (`var(--accent)`) spans the whole group including expanded details, and the leader card shows "Multi-model collaboration session" plus the team name and session count (e.g. `Programming & Development · 3 sessions`; Chinese `多模型协作会话` / `编程开发 · 3 个会话`). Single-session teams and legacy sessions without team metadata render as normal standalone cards; only display-safe fields are read (internal instructions and member IDs are never exposed) and team metadata changes invalidate list/session caches.
   - To the right of the context usage percentage in each session row, the current working model name and thinking effort are shown (as displayed by Qoder); if the model was switched during the task, the latest model is shown with a "Model switched during this task" note; project summary cards do not show model info.
   - Clicking any project header expands that project's own summary cards: total tokens (with total cache and hit rate), input tokens (with input cache), output tokens, total requests/steps, context compactions, and average / max / min tok/s; each project aggregates only its own local sessions.
   - Clicking any session card expands the same summary cards for that session alone, inline beneath it.
   - Full Chinese/English UI: when Qoder's interface language is English, the page, overlay status bar and tooltips switch to English automatically, with wrapping text that never truncates or overlaps.
+  - **English copy and narrow-screen layout**: refined English header copy, disclaimer, aria label and detail card texts (`Total cache X · Hit rate Y%`, `Input cache X · Hit rate Y%`, `Session summary`, `Times the session context was compacted`, etc.). At `≤520px` the session header wraps (title and badge on the first row, title clamped to two lines, `Last active …` on its own row); the collaboration title wraps safely and its meta moves to a full-width second line without truncation on narrow screens. At `≤380px` ultra-narrow session bars let metric text wrap at spaces to avoid horizontal overflow; header text is capped at 520px so the English disclaimer wraps naturally to two lines at 960px while Chinese stays on one line.
   - The page refreshes once per minute instead of every few seconds; idle sessions are not re-parsed or re-queried and show their last active snapshot.
   - The overlay (3 s live / 15 s idle probe) and inline card (1 min) single-session snapshots share the same idea: a fingerprint of transcript size/mtime, session update time, context snapshot and appearance lets idle sessions return their last active data without recomputation.
 - **Follows the session you are viewing**
@@ -122,7 +124,7 @@
 
 ### Option 2: Import the release ZIP
 
-1. Download [`dist/qoder-token-status-0.6.8.zip`](dist/qoder-token-status-0.6.8.zip).
+1. Download [`dist/qoder-token-status-0.6.9.zip`](dist/qoder-token-status-0.6.9.zip).
 2. In Qoder CN, import it as a **local plugin ZIP** in Extensions / plugin management and enable it.
 3. Reload plugins in the Extensions view (or restart Qoder). The bottom status bar appears automatically (macOS / Linux are theoretical ports; if it does not appear, check the overlay log or set `QODER_TOKEN_STATUS_NO_OVERLAY=1` to use only the inline card and sidebar views).
 
@@ -144,7 +146,7 @@ Import the resulting ZIP as in Option 2.
 
 ### Option 4: Manual installation
 
-1. Copy the plugin files to `<QODER_CONFIG_DIR>/plugins/cache/local/qoder-token-status/0.6.8/`.
+1. Copy the plugin files to `<QODER_CONFIG_DIR>/plugins/cache/local/qoder-token-status/0.6.9/`.
    For Qoder CN, `<QODER_CONFIG_DIR>` defaults to `~/.qoder-cn` (`%USERPROFILE%\.qoder-cn` on Windows, `~/.qoder-cn` on macOS / Linux).
 2. Register it in `<QODER_CONFIG_DIR>/plugins/installed_plugins_v2.json` under `plugins` (keep existing entries):
 
@@ -153,8 +155,8 @@ Import the resulting ZIP as in Option 2.
   "qoder-token-status@local": [
     {
       "scope": "user",
-      "installPath": "C:\\Users\\<you>\\.qoder-cn\\plugins\\cache\\local\\qoder-token-status\\0.6.8",
-      "version": "0.6.8",
+      "installPath": "C:\\Users\\<you>\\.qoder-cn\\plugins\\cache\\local\\qoder-token-status\\0.6.9",
+      "version": "0.6.9",
       "installedAt": "2026-01-01T00:00:00.000Z",
       "appRowId": "local:plugin:qoder-token-status",
       "displayName": "Token 状态栏"
@@ -163,7 +165,7 @@ Import the resulting ZIP as in Option 2.
 }
 ```
 
-   On macOS / Linux use the actual absolute `installPath`, e.g. `/Users/<you>/.qoder-cn/plugins/cache/local/qoder-token-status/0.6.8` or `/home/<you>/.qoder-cn/plugins/cache/local/qoder-token-status/0.6.8`.
+   On macOS / Linux use the actual absolute `installPath`, e.g. `/Users/<you>/.qoder-cn/plugins/cache/local/qoder-token-status/0.6.9` or `/home/<you>/.qoder-cn/plugins/cache/local/qoder-token-status/0.6.9`.
 
 3. Add `"qoder-token-status@local": true` under `enabledPlugins` in `<QODER_CONFIG_DIR>/settings.json`.
 4. Reload plugins in the Extensions view or restart Qoder.
@@ -229,7 +231,7 @@ dist/                       Importable plugin ZIP for the current release
 ### Key implementation notes
 
 - **MCP Apps**: the server speaks line-delimited JSON-RPC over stdio and serves tools plus `ui://qoder-token-status/*` resources. Entrypoint tools declare an embedded Base64 PNG via `icons`. The page uses the host's `postMessage` bridge to call the app-only `token_status_snapshot` (current session) and `token_status_sessions` (local project session list) tools.
-- **Project session list and idle cache**: `token_status_sessions` reads recently updated non-deleted local sessions from the app database, joins local transcript files, groups them by project, and fingerprints each session by transcript size/mtime, update time, title and path. Unchanged (especially idle) sessions reuse the last computed snapshot without re-parsing the transcript or re-querying the database. The current session and sessions updated within 10 minutes are marked active.
+- **Project session list and idle cache**: `token_status_sessions` reads recently updated non-deleted local sessions from the app database, joins local transcript files, groups them by project, and fingerprints each session by transcript size/mtime, update time, title, path and display-safe team metadata (parsed from `chat_sessions.extra_json.discussionTeamContext`; the full `extra_json` is never used as the key). Unchanged (especially idle) sessions reuse the last computed snapshot without re-parsing the transcript or re-querying the database. The current session and sessions updated within 10 minutes are marked active.
 - **Latest-stable dependencies and future-version adaptation interface**: `server/adapters.mjs` keeps a per-platform, priority-ordered runtime adapter registry. Each adapter declares `id / platform / priority / runtime / baseline / detect(ctx) / buildLaunch(ctx, detection)`. `detect(ctx)` probes the runtime at startup (PowerShell via `pwsh -NoProfile -NonInteractive -Command $PSVersionTable.PSVersion`, macOS via `sw_vers -productVersion`, Linux via a `python3` probe script reporting Python / PyGObject / GTK / cairo versions), accepts stable versions only and enforces minimum baselines (PowerShell 7, macOS 12, Python 3.10, GTK 3.24, Node baseline 22). **Forward compatibility**: newer stable versions above the baseline (e.g. PowerShell 8, macOS 26, Python 3.16, GTK 3.26) are accepted automatically and logged as `forward-compatible`; previews and non-stable builds are always rejected. **Future extension**: when a future runtime needs different flags or APIs (for example GTK 4 or native Wayland), call `registerOverlayAdapter({ id, platform, priority, runtime, detect, buildLaunch })` with a higher priority and it takes over automatically — no launcher or call-site changes are needed; if `detect` fails, lower-priority adapters for the same platform are tried next.
 - **Cross-platform overlay launch**: `server/overlay.mjs` spawns the process selected by the adapter: Windows uses PowerShell 7 only (`pwsh`, launched with `-ExecutionPolicy Bypass` without changing the system policy; skipped with a log entry when PowerShell 7 is absent); macOS runs `/usr/bin/osascript -l JavaScript overlay/overlay.macos.js <port> <logPath>` (separate process group; a new instance waits on a single-instance lock until the old one exits); Linux runs `python3 overlay/overlay.linux.py --port <port> --log <logPath>` (single-instance file lock). Each overlay exits by itself after 3 consecutive failed reads from the loopback endpoint or after the Qoder window has been gone for about 15 seconds.
 - **Adaptive calibration and scaling**:

@@ -11,7 +11,7 @@
 [![安装插件 · Qoder 官方插件市场](https://img.shields.io/badge/Qoder%20Marketplace-Install%20Plugin-2ea44f?style=for-the-badge)](https://qoder.cn/marketplace/plugin?id=f8cfcb0c-9023-4fc5-b432-c9c0583ea684)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-0.6.8-blue.svg)](dist/qoder-token-status-0.6.8.zip)
+[![Version](https://img.shields.io/badge/version-0.6.9-blue.svg)](dist/qoder-token-status-0.6.9.zip)
 [![Platform](https://img.shields.io/badge/Qoder%20CN-Desktop%20%C2%B7%20Windows%20%C2%B7%20macOS%20%C2%B7%20Linux-lightgrey.svg)](#兼容性与已知限制)
 [![Local only](https://img.shields.io/badge/network-localhost%20only-success.svg)](#隐私与网络)
 
@@ -71,10 +71,12 @@
   - 三端叠加条第 1 段悬停气泡采用精简单行文案：有样本时显示「本会话的轮/步/输出速度与首字延迟（本地估算）；最近 X · 平均 Y（N 轮）」，无样本时显示「本会话的轮/步/输出速度与首字延迟（本地估算）；暂无首字记录」（英文对应 `Session turns/steps/speed & TTFT (local estimate); latest X · avg Y (N turns)` / `…; no TTFT samples yet`）；页面内联卡片标题保留详细说明（浏览器原生 `title` 自动换行）。三端叠加条、页面内联卡片与侧栏会话列表同步显示。
 - **本地项目会话总览（侧栏独立视图）**
   - 列出本机已打开项目的会话数据：所属项目、会话标题、最近活跃时间（本地系统时区，含日期）、轮数与步数、tok/s、首字延迟（TTFT）、累计 token、缓存命中率与上下文占用；当前会话在列表中高亮标记，按项目分组居中展示。
+  - **团队协作会话聚合展示**：同一项目内共享 `discussionTeamContext.discussionTeamId` 的主会话（leader）与成员会话自动聚为一个协作组，置于该团队首次出现的位置；主会话排第一，其余成员与普通会话保持原有相对顺序。协作组左侧以主题强调色（`var(--accent)`）竖向色带贯穿整组卡片及展开明细，主会话顶部显示「多模型协作会话」及团队名与组内会话数（如 `编程开发 · 3 个会话`，英文为 `Multi-model collaboration session` / `编程开发 · 3 sessions`）；单会话团队与缺少团队元数据的旧会话按普通单卡片展示；仅读取展示安全字段（不暴露内部指令、成员 ID 等），字段变化会触发列表与会话缓存刷新。
   - 每个会话行的上下文占用百分比右侧显示当前实际工作模型名称与思考强度（以 Qoder 显示为准）；若任务过程中切换过模型，以最新模型为准并附带「任务过程中曾切换过模型」提示；项目级汇总卡片不显示模型信息。
   - 点击任意项目标题可展开该项目的独立汇总卡片：Token 合计（附总缓存与命中率）、输入 Token（附输入缓存）、输出 Token、请求总次数/总步数、上下文压缩次数，以及平均 / 最大 / 最小 tok/s；每个项目只统计自身的本地会话。
   - 点击任意会话卡片可在其下方展开该会话自己的同类汇总卡片，互不混淆。
   - 界面完整支持中英文：Qoder 界面为英文时自动切换英文 UI（页面、叠加条状态栏与提示），英文文案自动换行不截断、不重叠。
+  - **英文文案与窄屏自适应**：完善英文页头说明、免责声明、无障碍标签与明细卡文案（`Total cache X · Hit rate Y%`、`Input cache X · Hit rate Y%`、`Session summary`、`Times the session context was compacted` 等）；`≤520px` 会话头部自动换行（标题与 badge 同行、标题最多两行、`Last active …` 独占下一行），团队协作标题可安全换行、meta 在窄屏自动换到下一行完整显示不截断；`≤380px` 极窄卡片允许指标文本按空格换行，避免横向溢出；页头文本宽度上限 520px，使 960px 下英文免责声明自然两行、中文保持单行。
   - 页面数据每分钟刷新一次，不再按秒轮询；已静止的会话不重新解析转录或查询数据库，直接展示上次活跃时的快照数据。
   - 叠加条（3 秒实时 / 静默 15 秒探活）与内联卡片（1 分钟）的单会话快照同样按“转录大小/修改时间 + 会话更新时间 + 上下文快照 + 外观”指纹缓存，静止会话直接拉取上次活动数据。
 - **跟随当前正在查看的会话**
@@ -122,7 +124,7 @@
 
 ### 方式二：直接导入安装包
 
-1. 下载 [`dist/qoder-token-status-0.6.8.zip`](dist/qoder-token-status-0.6.8.zip)。
+1. 下载 [`dist/qoder-token-status-0.6.9.zip`](dist/qoder-token-status-0.6.9.zip)。
 2. 在 Qoder CN 的扩展 / 插件管理中以**本地插件 ZIP** 导入并启用（或通过 Qoder 设置中的本地插件安装能力导入）。
 3. 重启 Qoder 或在 Extensions 视图重载插件，主界面底部状态条会自动出现（macOS / Linux 为理论适配，若未出现可查看日志，必要时设置 `QODER_TOKEN_STATUS_NO_OVERLAY=1` 仅使用内联卡片与侧栏视图）。
 
@@ -144,7 +146,7 @@ Compress-Archive -Path .qoder-plugin, .mcp.json, package.json, README.md, LICENS
 
 ### 方式四：手动安装（无安装工具时）
 
-1. 把插件文件复制到 `<QODER_CONFIG_DIR>/plugins/cache/local/qoder-token-status/0.6.8/`。
+1. 把插件文件复制到 `<QODER_CONFIG_DIR>/plugins/cache/local/qoder-token-status/0.6.9/`。
    其中 `<QODER_CONFIG_DIR>` 在 Qoder CN 下默认为 `~/.qoder-cn`（Windows 为 `%USERPROFILE%\.qoder-cn`，macOS / Linux 为 `~/.qoder-cn`）。
 2. 在 `<QODER_CONFIG_DIR>/plugins/installed_plugins_v2.json` 的 `plugins` 对象中登记（保留已有条目）：
 
@@ -153,8 +155,8 @@ Compress-Archive -Path .qoder-plugin, .mcp.json, package.json, README.md, LICENS
   "qoder-token-status@local": [
     {
       "scope": "user",
-      "installPath": "C:\\Users\\<你>\\.qoder-cn\\plugins\\cache\\local\\qoder-token-status\\0.6.8",
-      "version": "0.6.8",
+      "installPath": "C:\\Users\\<你>\\.qoder-cn\\plugins\\cache\\local\\qoder-token-status\\0.6.9",
+      "version": "0.6.9",
       "installedAt": "2026-01-01T00:00:00.000Z",
       "appRowId": "local:plugin:qoder-token-status",
       "displayName": "Token 状态栏"
@@ -163,7 +165,7 @@ Compress-Archive -Path .qoder-plugin, .mcp.json, package.json, README.md, LICENS
 }
 ```
 
-   macOS / Linux 下 `installPath` 使用实际绝对路径，例如 `/Users/<你>/.qoder-cn/plugins/cache/local/qoder-token-status/0.6.8` 或 `/home/<你>/.qoder-cn/plugins/cache/local/qoder-token-status/0.6.8`。
+   macOS / Linux 下 `installPath` 使用实际绝对路径，例如 `/Users/<你>/.qoder-cn/plugins/cache/local/qoder-token-status/0.6.9` 或 `/home/<你>/.qoder-cn/plugins/cache/local/qoder-token-status/0.6.9`。
 
 3. 在 `<QODER_CONFIG_DIR>/settings.json` 的 `enabledPlugins` 中加入 `"qoder-token-status@local": true`。
 4. 重启 Qoder 或在 Extensions 视图重载插件。
@@ -229,7 +231,7 @@ dist/                       可直接导入的插件 ZIP（随版本提供）
 ### 关键实现说明
 
 - **MCP Apps 协议**：服务端以 stdio 行分隔 JSON-RPC 提供工具与 `ui://qoder-token-status/*` 资源；入口工具通过 `icons` 字段提供 Base64 PNG 图标；页面通过宿主 `postMessage` 桥接调用仅对 App 可见的 `token_status_snapshot`（当前会话）与 `token_status_sessions`（本地项目会话列表）工具。
-- **项目会话列表与静止缓存**：`token_status_sessions` 从应用数据库读取最近未删除的本地会话，关联本机转录文件后按项目分组输出；每个会话记录 `转录大小/修改时间 + 更新时间 + 标题/路径` 指纹，未变化（尤其已静止）的会话直接复用上次计算快照，不重复解析转录或查询数据库。当前会话或 10 分钟内有更新的会话标记为活跃。
+- **项目会话列表与静止缓存**：`token_status_sessions` 从应用数据库读取最近未删除的本地会话，关联本机转录文件后按项目分组输出；每个会话记录 `转录大小/修改时间 + 更新时间 + 标题/路径 + 团队展示元数据` 指纹（团队字段安全解析自 `chat_sessions.extra_json.discussionTeamContext`，不把完整 `extra_json` 放入 key），未变化（尤其已静止）的会话直接复用上次计算快照，不重复解析转录或查询数据库。当前会话或 10 分钟内有更新的会话标记为活跃。
 - **最新稳定版依赖与未来版本自动适配接口**：`server/adapters.mjs` 维护按平台与优先级排序的运行时适配器注册表。每个适配器声明 `id / platform / priority / runtime / baseline / detect(ctx) / buildLaunch(ctx, detection)`；`detect(ctx)` 在启动时探测运行时版本（PowerShell 通过 `pwsh -NoProfile -NonInteractive -Command $PSVersionTable.PSVersion`、macOS 通过 `sw_vers -productVersion`、Linux 通过 `python3` 探测脚本读取 Python / PyGObject / GTK / cairo 版本），仅接受稳定版本并校验最低基线（PowerShell 7、macOS 12、Python 3.10、GTK 3.24，Node 基线 22）。**前向兼容**：高于基线的更新稳定版本（如 PowerShell 8、macOS 26、Python 3.16、GTK 3.26）自动接受并在日志中标记 `forward-compatible`；预览版非稳定版本一律拒绝。**未来扩展**：当未来运行时需要不同参数或 API（例如 GTK 4、原生 Wayland 协议），只需调用 `registerOverlayAdapter({ id, platform, priority, runtime, detect, buildLaunch })` 注册更高优先级的适配器即可自动接管，启动器与调用方无需修改；`detect` 失败时依次尝试同平台更低优先级的适配器。
 - **跨平台叠加条启动**：`server/overlay.mjs` 调用适配器解析结果拉起进程：Windows 仅使用 PowerShell 7（`pwsh`，通过 `-ExecutionPolicy Bypass` 拉起，不修改系统策略；无 PowerShell 7 时跳过并写日志）；macOS 使用 `/usr/bin/osascript -l JavaScript overlay/overlay.macos.js <port> <logPath>`（独立进程组，旧实例退出前新实例等待单实例锁）；Linux 使用 `python3 overlay/overlay.linux.py --port <port> --log <logPath>`（单实例文件锁）。各平台叠加条在回环端点连续 3 次不可达或 Qoder 窗口消失约 15 秒后自行退出。
 - **自适应校准与缩放**：

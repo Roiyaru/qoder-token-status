@@ -422,6 +422,91 @@ function emptyAppDb() {
     completedTurns: [],
     compactionCount: 0,
     appearance: null,
+    teamId: null,
+    teamRole: null,
+    teamName: null,
+    teamMemberName: null,
+    teamMemberRole: null,
+  };
+}
+
+// 团队协作会话元数据：只返回可安全展示的字段，不暴露 leaderInstructions、
+// memberIds、agent profile 原始 ID 等内部内容；长度截断并 trim，异常输入返回 null。
+const TEAM_TEXT_MAX = 128;
+function cleanTeamText(value, max = TEAM_TEXT_MAX) {
+  if (typeof value !== "string") return null;
+  const text = value.trim();
+  if (!text) return null;
+  return text.length > max ? text.slice(0, max).trim() || null : text;
+}
+
+export function parseTeamContext(extraJson) {
+  let extra = extraJson;
+  if (typeof extra === "string") {
+    try {
+      extra = JSON.parse(extra);
+    } catch {
+      return null;
+    }
+  }
+  if (!extra || typeof extra !== "object" || Array.isArray(extra)) return null;
+  const ctx = extra.discussionTeamContext;
+  if (!ctx || typeof ctx !== "object" || Array.isArray(ctx)) return null;
+  const teamId = cleanTeamText(ctx.discussionTeamId);
+  if (!teamId) return null;
+
+  const presentation =
+    ctx.presentation && typeof ctx.presentation === "object" && !Array.isArray(ctx.presentation) ? ctx.presentation : null;
+  const teamName = cleanTeamText(presentation?.name);
+  const roleText = typeof ctx.role === "string" ? ctx.role.trim().toLowerCase() : "";
+  const teamRole = roleText === "leader" ? "leader" : roleText === "member" ? "member" : null;
+  const members = presentation && Array.isArray(presentation.members) ? presentation.members : [];
+  const lastUsedAgent =
+    extra.lastUsedAgent && typeof extra.lastUsedAgent === "object" && !Array.isArray(extra.lastUsedAgent)
+      ? extra.lastUsedAgent
+      : null;
+  const agentId = lastUsedAgent && typeof lastUsedAgent.agentId === "string" ? lastUsedAgent.agentId : "";
+
+  const memberOf = (entry) => {
+    if (!entry || typeof entry !== "object") return null;
+    const name = cleanTeamText(entry.name);
+    const rawRole = typeof entry.role === "string" ? entry.role.trim().toLowerCase() : "";
+    const role = rawRole === "leader" || rawRole === "member" ? rawRole : null;
+    if (!name && !role) return null;
+    return { name, role };
+  };
+
+  let matched = null;
+  if (agentId) {
+    for (const entry of members) {
+      if (entry && typeof entry === "object" && entry.id === agentId) {
+        matched = memberOf(entry);
+        break;
+      }
+    }
+  }
+  if (!matched && teamRole === "leader") {
+    for (const entry of members) {
+      if (entry && typeof entry === "object" && typeof entry.role === "string" && entry.role.trim().toLowerCase() === "leader") {
+        matched = memberOf(entry);
+        break;
+      }
+    }
+  }
+
+  const teamMemberName = matched && matched.name ? matched.name : null;
+  const teamMemberRole = matched && matched.role ? matched.role : teamRole;
+  return { teamId, teamRole, teamName, teamMemberName, teamMemberRole };
+}
+
+function teamFieldsFromExtra(extraJson) {
+  const team = parseTeamContext(extraJson);
+  return {
+    teamId: team ? team.teamId : null,
+    teamRole: team ? team.teamRole : null,
+    teamName: team ? team.teamName : null,
+    teamMemberName: team ? team.teamMemberName : null,
+    teamMemberRole: team ? team.teamMemberRole : null,
   };
 }
 
@@ -457,11 +542,17 @@ function readAppDbFrom(db, sessionId) {
   const out = emptyAppDb();
   if (!db) return out;
   try {
-    const session = db.prepare("select title, model from chat_sessions where session_id = ?").get(sessionId);
+    let session;
+    try {
+      session = db.prepare("select title, model, extra_json from chat_sessions where session_id = ?").get(sessionId);
+    } catch {
+      session = db.prepare("select title, model from chat_sessions where session_id = ?").get(sessionId);
+    }
     if (session) {
       out.available = true;
       out.title = typeof session.title === "string" && session.title.trim() ? session.title.trim() : null;
       out.modelKey = typeof session.model === "string" ? session.model : null;
+      Object.assign(out, teamFieldsFromExtra(session.extra_json));
     }
     const usage = db.prepare("select snapshot_json from chat_session_context_usage where session_id = ?").get(sessionId);
     if (usage && typeof usage.snapshot_json === "string") {
@@ -612,6 +703,11 @@ function buildSessionStats(sessionId, transcript, db) {
   return {
     sessionId,
     title: db.title || null,
+    teamId: db.teamId || null,
+    teamRole: db.teamRole || null,
+    teamName: db.teamName || null,
+    teamMemberName: db.teamMemberName || null,
+    teamMemberRole: db.teamMemberRole || null,
     turns,
     steps,
     tokPerSec: round(tokPerSec, 1),
@@ -845,7 +941,14 @@ export async function getSessionStats(requestedSessionId) {
     if (db) {
       appearance = readAppearance(db) || "dark";
       try {
-        const session = db.prepare("select title, model, updated_at from chat_sessions where session_id = ?").get(sessionId);
+        let session;
+        try {
+          session = db
+            .prepare("select title, model, updated_at, extra_json from chat_sessions where session_id = ?")
+            .get(sessionId);
+        } catch {
+          session = db.prepare("select title, model, updated_at from chat_sessions where session_id = ?").get(sessionId);
+        }
         const usage = db.prepare("select snapshot_json from chat_session_context_usage where session_id = ?").get(sessionId);
         const snapshotJson = usage && typeof usage.snapshot_json === "string" ? usage.snapshot_json : "";
         let compactionKey = "0";
@@ -861,8 +964,12 @@ export async function getSessionStats(requestedSessionId) {
           const updatedMs = toEpochMs(session.updated_at);
           if (updatedMs > activityAtMs) activityAtMs = updatedMs;
         }
+        const team = session ? parseTeamContext(session.extra_json) : null;
+        const teamKey = team
+          ? `${team.teamId || ""}|${team.teamRole || ""}|${team.teamName || ""}|${team.teamMemberName || ""}|${team.teamMemberRole || ""}`
+          : "";
         metaKey = session
-          ? `${session.title || ""}|${session.model || ""}|${session.updated_at || ""}|${snapshotJson}|${compactionKey}`
+          ? `${session.title || ""}|${session.model || ""}|${session.updated_at || ""}|${snapshotJson}|${compactionKey}|${teamKey}`
           : `nosession|${snapshotJson}|${compactionKey}`;
       } catch {
         metaKey = "dberr";
@@ -1078,11 +1185,20 @@ export async function listProjectSessions(options = {}) {
     if (db) {
       try {
         appearance = readAppearance(db) || "dark";
-        const dbRows = db
-          .prepare(
-            "select session_id, title, cwd, updated_at, model from chat_sessions where deleted_at is null order by updated_at desc limit 500",
-          )
-          .all();
+        let dbRows;
+        try {
+          dbRows = db
+            .prepare(
+              "select session_id, title, cwd, updated_at, model, extra_json from chat_sessions where deleted_at is null order by updated_at desc limit 500",
+            )
+            .all();
+        } catch {
+          dbRows = db
+            .prepare(
+              "select session_id, title, cwd, updated_at, model from chat_sessions where deleted_at is null order by updated_at desc limit 500",
+            )
+            .all();
+        }
         for (const row of dbRows) {
           if (!row || typeof row.session_id !== "string" || seen.has(row.session_id)) continue;
           const fileItem = fileById.get(row.session_id);
@@ -1096,15 +1212,23 @@ export async function listProjectSessions(options = {}) {
             title: typeof row.title === "string" ? row.title : null,
             cwd,
             model: typeof row.model === "string" ? row.model : null,
+            ...teamFieldsFromExtra(row.extra_json),
             updatedAtMs: Number(row.updated_at) || 0,
             projectKey,
           });
           if (rows.length >= limit) break;
         }
         if (!targetProjectKey && currentSessionId && !seen.has(currentSessionId) && fileById.has(currentSessionId)) {
-          const cur = db
-            .prepare("select session_id, title, cwd, updated_at, model from chat_sessions where session_id = ? and deleted_at is null")
-            .get(currentSessionId);
+          let cur;
+          try {
+            cur = db
+              .prepare("select session_id, title, cwd, updated_at, model, extra_json from chat_sessions where session_id = ? and deleted_at is null")
+              .get(currentSessionId);
+          } catch {
+            cur = db
+              .prepare("select session_id, title, cwd, updated_at, model from chat_sessions where session_id = ? and deleted_at is null")
+              .get(currentSessionId);
+          }
           if (cur && typeof cur.session_id === "string") {
             const cwd = typeof cur.cwd === "string" ? cur.cwd : null;
             rows.unshift({
@@ -1112,6 +1236,7 @@ export async function listProjectSessions(options = {}) {
               title: typeof cur.title === "string" ? cur.title : null,
               cwd,
               model: typeof cur.model === "string" ? cur.model : null,
+              ...teamFieldsFromExtra(cur.extra_json),
               updatedAtMs: Number(cur.updated_at) || 0,
               projectKey: sessionProjectKey(cwd, fileById.get(cur.session_id).projectDir),
             });
@@ -1130,7 +1255,15 @@ export async function listProjectSessions(options = {}) {
         if (targetProjectKey && projectKey !== targetProjectKey) continue;
         try {
           const st = fs.statSync(item.file);
-          fallback.push({ session_id: item.sessionId, title: null, cwd: null, model: null, updatedAtMs: st.mtimeMs, projectKey });
+          fallback.push({
+            session_id: item.sessionId,
+            title: null,
+            cwd: null,
+            model: null,
+            ...teamFieldsFromExtra(null),
+            updatedAtMs: st.mtimeMs,
+            projectKey,
+          });
         } catch {
           // file vanished
         }
@@ -1151,7 +1284,8 @@ export async function listProjectSessions(options = {}) {
       }
       const updatedMs = row.updatedAtMs > 0 ? row.updatedAtMs : fileStat.mtimeMs;
       const projectKey = row.projectKey || sessionProjectKey(row.cwd, fileItem.projectDir);
-      const fingerprint = `${updatedMs}|${row.title || ""}|${row.cwd || ""}|${row.model || ""}|${fileStat.size}|${fileStat.mtimeMs}`;
+      const teamKey = `${row.teamId || ""}|${row.teamRole || ""}|${row.teamName || ""}|${row.teamMemberName || ""}|${row.teamMemberRole || ""}`;
+      const fingerprint = `${updatedMs}|${row.title || ""}|${row.cwd || ""}|${row.model || ""}|${fileStat.size}|${fileStat.mtimeMs}|${teamKey}`;
       const cachedEntry = snapshotCache.get(row.session_id);
       let summary;
       let cached = false;
@@ -1174,6 +1308,11 @@ export async function listProjectSessions(options = {}) {
         summary = {
           sessionId: row.session_id,
           title: sessionTitleOf(stats.title || row.title, row.session_id),
+          teamId: stats.teamId ?? null,
+          teamRole: stats.teamRole ?? null,
+          teamName: stats.teamName ?? null,
+          teamMemberName: stats.teamMemberName ?? null,
+          teamMemberRole: stats.teamMemberRole ?? null,
           project: projectNameFrom(row.cwd, fileItem.projectDir),
           projectPath: row.cwd || null,
           projectKey,
