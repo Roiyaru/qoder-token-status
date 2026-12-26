@@ -228,7 +228,7 @@ function run(argv) {
   var timers = [];
 
   var SIGNATURE_FIELDS = [
-    "sessionId", "title", "turns", "steps", "tokPerSec", "totalTokens", "inputTokens", "outputTokens",
+    "sessionId", "title", "turns", "steps", "tokPerSec", "ttftMs", "ttftAvgMs", "ttftSamples", "totalTokens", "inputTokens", "outputTokens",
     "cachedTokens", "cacheHit", "compactionCount", "contextPercent", "contextTokens", "contextWindow",
     "model", "reasoningEffort", "updatedAt",
   ];
@@ -258,6 +258,14 @@ function run(argv) {
     if (n >= 1e5) return String(Math.round(n / 1e3)) + "K";
     if (n >= 1e3) return (n / 1e3).toFixed(1) + "K";
     return String(Math.round(n));
+  }
+
+  function formatLatencyMs(value) {
+    if (value === null || value === undefined || value === "") return "—";
+    var num = Number(value);
+    if (!isFinite(num) || num < 0) return "—";
+    if (num < 1000) return Math.round(num) + "ms";
+    return (num / 1000).toFixed(1) + "s";
   }
 
   function clamp01(value) {
@@ -491,6 +499,11 @@ function run(argv) {
     var turns = Math.max(0, Math.round(Number(stats.turns) || 0));
     var steps = Math.max(0, Math.round(Number(stats.steps) || 0));
     var speed = Number(stats.tokPerSec) > 0 ? String(Math.round(Number(stats.tokPerSec))) : "—";
+    var ttft = formatLatencyMs(stats.ttftMs);
+    var ttftAvg = formatLatencyMs(stats.ttftAvgMs);
+    var ttftSamples = Number(stats.ttftSamples);
+    if (!isFinite(ttftSamples) || ttftSamples < 0) ttftSamples = 0;
+    ttftSamples = Math.round(ttftSamples);
     var total = fmtTokens(Math.max(0, Number(stats.totalTokens) || 0));
     var cache = steps > 0 ? String(Math.round(clamp01(Number(stats.cacheHit) || 0) * 100)) + "%" : "—";
     var ctxPct = null;
@@ -502,15 +515,16 @@ function run(argv) {
       tipCtxDetail = lang === "en" ? ": approx. " + parts : "：约 " + parts;
     }
     var t1 = lang === "en"
-      ? turns + " turns " + steps + " steps · " + speed + " tok/s"
-      : turns + " 轮 " + steps + " 步 · " + speed + " tok/s";
+      ? turns + " turns " + steps + " steps · " + speed + " tok/s · TTFT " + ttft
+      : turns + " 轮 " + steps + " 步 · " + speed + " tok/s · 首字 " + ttft;
     var t2 = lang === "en"
       ? total + " tok · cache hit " + cache
       : total + " tok · 缓存命中 " + cache;
-    var tip1 = T(
-      "本会话的对话轮数、模型请求步数与输出速度（本地估算）",
-      "Conversation turns, model request steps and output speed for this session (local estimate)"
-    );
+    var tip1 = lang === "en"
+      ? "Session turns/steps/speed & TTFT (local estimate); " +
+        (ttftSamples > 0 ? "latest " + ttft + " · avg " + ttftAvg + " (" + ttftSamples + " turns)" : "no TTFT samples yet")
+      : "本会话的轮/步/输出速度与首字延迟（本地估算）；" +
+        (ttftSamples > 0 ? "最近 " + ttft + " · 平均 " + ttftAvg + "（" + ttftSamples + " 轮）" : "暂无首字记录");
     var tip2 = T(
       "累计消耗 token 与缓存命中率（完成轮次取真实值，进行中为估算）",
       "Total tokens consumed and cache hit rate (real values for completed turns, estimated for the current turn)"

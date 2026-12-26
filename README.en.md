@@ -4,14 +4,14 @@
 
 # Token Status Bar · qoder-token-status
 
-**A live token status bar for the current Qoder CN session, docked at the bottom center of the main window: turns/steps, tok/s, total tokens, cache hit rate and context usage.**
+**A live token status bar for the current Qoder CN session, docked at the bottom center of the main window: turns/steps, tok/s, time to first token (TTFT), total tokens, cache hit rate and context usage.**
 
 [简体中文](README.md) · English
 
 [![Install on Qoder Marketplace](https://img.shields.io/badge/Qoder%20Marketplace-Install%20Plugin-2ea44f?style=for-the-badge)](https://qoder.cn/marketplace/plugin?id=f8cfcb0c-9023-4fc5-b432-c9c0583ea684)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-0.6.7-blue.svg)](dist/qoder-token-status-0.6.7.zip)
+[![Version](https://img.shields.io/badge/version-0.6.8-blue.svg)](dist/qoder-token-status-0.6.8.zip)
 [![Platform](https://img.shields.io/badge/Qoder%20CN-Desktop%20%C2%B7%20Windows%20%C2%B7%20macOS%20%C2%B7%20Linux-lightgrey.svg)](#compatibility-and-limitations)
 [![Local only](https://img.shields.io/badge/network-localhost%20only-success.svg)](#privacy-and-network)
 
@@ -27,7 +27,7 @@
 **Qoder Token Status Bar** is a Qoder CN desktop plugin (MCP App) that condenses the token usage of the current session into a slim status line:
 
 ```text
-◔ 2 turns 265 steps · 56 tok/s    ▤ 46.3M tok · cache hit 99%    ◑ 25%
+◔ 2 turns 265 steps · 56 tok/s · TTFT 2.6s    ▤ 46.3M tok · cache hit 99%    ◑ 25%
 ```
 
 - **Official plugin marketplace**: [Install Token Status Bar on the Qoder Marketplace](https://qoder.cn/marketplace/plugin?id=f8cfcb0c-9023-4fc5-b432-c9c0583ea684) (click to open the listing and install/update).
@@ -66,8 +66,11 @@
   - macOS / Linux (theoretical ports): render natively with system fonts and point/pixel coordinates; scale comes from the system/desktop font or `QODER_TOKEN_STATUS_FONT_SCALE`; auto-width from measured text, proportional shrink when the window is too narrow and restore when widened, with icons/ring/spacing/tooltips scaling together; Linux (X11 `XGetImage`) and macOS (`CGWindowListCreateImage`, needs Screen Recording permission) run the same footer-row calibration as Windows: the vertical baseline is applied only after two consistent measurements, and the bar is centered in the gap between the left and right footer clusters; the vertical baseline can be fixed via environment variable, and macOS falls back to a fixed baseline and window-centered placement without permission.
 - **Instant hover tooltips**
   - Hovering a segment immediately shows a tooltip directly above it in the current UI language, never covering the bar itself; it hides as soon as the pointer leaves. Implemented on all three overlays (macOS / Linux are theoretical ports).
+- **Time to first token (TTFT)**
+  - The first segment appends `TTFT X` (Chinese `首字 X`), the locally estimated time from the latest user prompt to the first model output (`<1 s` shows integer ms, `>=1 s` shows one decimal in seconds, no record shows `—`).
+  - The first-segment tooltip on all three overlays uses a compact single-line wording: `Session turns/steps/speed & TTFT (local estimate); latest X · avg Y (N turns)` with samples, or `Session turns/steps/speed & TTFT (local estimate); no TTFT samples yet` without (Chinese equivalents `本会话的轮/步/输出速度与首字延迟（本地估算）；最近 X · 平均 Y（N 轮）` / `…；暂无首字记录`); the inline page card title keeps the detailed explanation (native browser `title` wraps automatically). Shown consistently on all three overlays, the inline page card and the sidebar session list.
 - **Local project session overview (sidebar view)**
-  - Lists local opened project sessions by project: project, session title, last active time (system local timezone with date), turns/steps, tok/s, total tokens, cache hit rate and context usage; the current session is highlighted in the list and the project list is centered.
+  - Lists local opened project sessions by project: project, session title, last active time (system local timezone with date), turns/steps, tok/s, time to first token (TTFT), total tokens, cache hit rate and context usage; the current session is highlighted in the list and the project list is centered.
   - To the right of the context usage percentage in each session row, the current working model name and thinking effort are shown (as displayed by Qoder); if the model was switched during the task, the latest model is shown with a "Model switched during this task" note; project summary cards do not show model info.
   - Clicking any project header expands that project's own summary cards: total tokens (with total cache and hit rate), input tokens (with input cache), output tokens, total requests/steps, context compactions, and average / max / min tok/s; each project aggregates only its own local sessions.
   - Clicking any session card expands the same summary cards for that session alone, inline beneath it.
@@ -94,6 +97,7 @@
 | `2 turns` | Number of real user prompts (excluding tool results and injected system messages) | Local transcript parsing |
 | `265 steps` | Number of model requests (response chains) | Local transcript parsing |
 | `56 tok/s` | Output speed: estimated output tokens ÷ summed response time | Local estimate |
+| `TTFT 2.6s` | Time to first token (TTFT): locally estimated time from the latest user prompt to the first model output; a new turn without a first output keeps the latest recorded value, no record shows `—`; hovering the first segment shows latest and average (sampled turns) | Local estimate: transcript timestamp of that turn's prompt to the first assistant entry (thinking / text / tool_use all count; tool_result user messages ignored) |
 | `46.3M tok` | Cumulative token usage | **Completed turns** use the app database's real `turn_total_tokens`; the **in-progress turn** is estimated locally and scaled by the real context ratio |
 | `cache hit 99%` | Cache hit rate | Local estimate (previous context ÷ cumulative input); uses real `cache_read_input_tokens` when the transcript carries `usage` |
 | `◑ 25%` | Context window usage | Prefers the app database live snapshot `chat_session_context_usage`, else local context estimate ÷ context window. ≥80% turns amber, ≥95% turns red |
@@ -118,7 +122,7 @@
 
 ### Option 2: Import the release ZIP
 
-1. Download [`dist/qoder-token-status-0.6.7.zip`](dist/qoder-token-status-0.6.7.zip).
+1. Download [`dist/qoder-token-status-0.6.8.zip`](dist/qoder-token-status-0.6.8.zip).
 2. In Qoder CN, import it as a **local plugin ZIP** in Extensions / plugin management and enable it.
 3. Reload plugins in the Extensions view (or restart Qoder). The bottom status bar appears automatically (macOS / Linux are theoretical ports; if it does not appear, check the overlay log or set `QODER_TOKEN_STATUS_NO_OVERLAY=1` to use only the inline card and sidebar views).
 
@@ -140,7 +144,7 @@ Import the resulting ZIP as in Option 2.
 
 ### Option 4: Manual installation
 
-1. Copy the plugin files to `<QODER_CONFIG_DIR>/plugins/cache/local/qoder-token-status/0.6.7/`.
+1. Copy the plugin files to `<QODER_CONFIG_DIR>/plugins/cache/local/qoder-token-status/0.6.8/`.
    For Qoder CN, `<QODER_CONFIG_DIR>` defaults to `~/.qoder-cn` (`%USERPROFILE%\.qoder-cn` on Windows, `~/.qoder-cn` on macOS / Linux).
 2. Register it in `<QODER_CONFIG_DIR>/plugins/installed_plugins_v2.json` under `plugins` (keep existing entries):
 
@@ -149,8 +153,8 @@ Import the resulting ZIP as in Option 2.
   "qoder-token-status@local": [
     {
       "scope": "user",
-      "installPath": "C:\\Users\\<you>\\.qoder-cn\\plugins\\cache\\local\\qoder-token-status\\0.6.0",
-      "version": "0.6.7",
+      "installPath": "C:\\Users\\<you>\\.qoder-cn\\plugins\\cache\\local\\qoder-token-status\\0.6.8",
+      "version": "0.6.8",
       "installedAt": "2026-01-01T00:00:00.000Z",
       "appRowId": "local:plugin:qoder-token-status",
       "displayName": "Token 状态栏"
@@ -159,7 +163,7 @@ Import the resulting ZIP as in Option 2.
 }
 ```
 
-   On macOS / Linux use the actual absolute `installPath`, e.g. `/Users/<you>/.qoder-cn/plugins/cache/local/qoder-token-status/0.6.7` or `/home/<you>/.qoder-cn/plugins/cache/local/qoder-token-status/0.6.7`.
+   On macOS / Linux use the actual absolute `installPath`, e.g. `/Users/<you>/.qoder-cn/plugins/cache/local/qoder-token-status/0.6.8` or `/home/<you>/.qoder-cn/plugins/cache/local/qoder-token-status/0.6.8`.
 
 3. Add `"qoder-token-status@local": true` under `enabledPlugins` in `<QODER_CONFIG_DIR>/settings.json`.
 4. Reload plugins in the Extensions view or restart Qoder.
@@ -254,7 +258,7 @@ dist/                       Importable plugin ZIP for the current release
 - **Wayland**: the Linux overlay supports X11 only; Wayland does not allow global window positioning or input pass-through, so the overlay is skipped automatically on Wayland sessions (never blocking input), while `/token-status` and sidebar views keep working.
 - **Windows overlay matches sessions by title**: duplicate titles resolve to the most recently updated session; it is shown only when the header title matches a local session, and stays hidden on the initial home screen (no conversation), non-session pages such as settings, or when no match is found (the stats endpoint still falls back to the most recently active session). macOS / Linux have no equivalent header-title detection: the overlay shows while Qoder is the frontmost app with a visible main window; the title is only used to try matching the current session, falling back to the most recently active session, so non-session pages such as settings may still show the overlay.
 - **Adaptive limits on macOS / Linux**: the macOS overlay scales by system font / environment variable / window width and does not use permission-requiring screenshot footer calibration (baseline default 32.5 pt, adjustable); the Linux overlay has X11 pixel footer auto-calibration and GTK font scaling (falls back to the fixed 32.5 baseline on Wayland or when X11 capture is unavailable); neither macOS nor Linux has been verified on real hardware. The macOS / Linux overlays hide when Qoder loses frontmost status and restore immediately with a refresh when Qoder returns.
-- `tok/s`, cache hit rate and the **in-progress turn's** token count are local estimates. Completed turns use real values recorded in the app database.
+- `tok/s`, `time to first token (TTFT)`, cache hit rate and the **in-progress turn's** token count are local estimates. Completed turns use real values recorded in the app database.
 - Context usage prefers the app database's live snapshot, whose refresh timing is controlled by Qoder, so it may briefly differ from the native progress bar on the right.
 - Depends on Qoder CN 0.6.x local transcript and database structures (verified on 0.6.11). If a future version changes them, the parser degrades gracefully (transcript-only estimates or placeholders) instead of crashing.
 - The overlay is launched by the plugin server as a single PowerShell 7 process with `-ExecutionPolicy Bypass` (PowerShell 7 stable only; Windows PowerShell 5.1 is no longer supported; it does not change the system execution policy). macOS / Linux modify no system settings and request no extra system permissions.
@@ -267,7 +271,8 @@ No dependency installation needed (Node.js ≥ 22):
 ```bash
 npm run check   # syntax check: server (incl. adapters.mjs / refresh-policy.mjs) / app / smoke plus overlay/overlay.macos.js (node --check)
 npm run smoke   # MCP protocol, tool validation, icon data URL, page handshake & polling (60 s, unchanged DOM skipped),
-                # /stats loopback endpoint and activityAtMs, overlay.ps1 syntax check (Windows, PowerShell 7 only),
+                # /stats loopback endpoint and activityAtMs, TTFT parse boundaries and aggregation/display placeholders (three-overlay wiring check),
+                # overlay.ps1 syntax check (Windows, PowerShell 7 only),
                 # runtime adapters (latest-stable policy, rejecting PowerShell 5.1 / previews / old Python & GTK,
                 # GTK 4 hint / Wayland skip, forward-compatible future versions, registering a higher-priority
                 # future adapter), refresh policy (overlay 3 s live / 30 s idle stop / 15 s probe / one fetch on

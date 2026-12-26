@@ -70,6 +70,28 @@ for (const rel of runtimeFiles) {
   assert.deepEqual(external, [], `${rel} must only use loopback addresses, found: ${external.join(", ")}`);
 }
 
+// 三端叠加条与刷新策略的 TTFT 字段/文案接线检查（macOS / Linux 为理论适配，仅静态校验）。
+{
+  for (const rel of ["overlay/overlay.ps1", "overlay/overlay.macos.js", "overlay/overlay.linux.py", "server/refresh-policy.mjs"]) {
+    const text = await readFile(new URL(`../${rel}`, import.meta.url), "utf8");
+    for (const token of ["ttftMs", "ttftAvgMs", "ttftSamples"]) {
+      assert.ok(text.includes(token), `${rel} must include signature/display field ${token}`);
+    }
+  }
+  const psText = await readFile(new URL("../overlay/overlay.ps1", import.meta.url), "utf8");
+  const macText = await readFile(new URL("../overlay/overlay.macos.js", import.meta.url), "utf8");
+  const linuxText = await readFile(new URL("../overlay/overlay.linux.py", import.meta.url), "utf8");
+  for (const [name, text] of [["overlay.ps1", psText], ["overlay.macos.js", macText], ["overlay.linux.py", linuxText]]) {
+    assert.ok(text.includes("首字"), `${name} must contain Chinese TTFT label 首字`);
+    assert.ok(text.includes("TTFT"), `${name} must contain English TTFT label TTFT`);
+    assert.ok(text.includes("暂无首字记录"), `${name} must contain short Chinese no-sample tooltip wording`);
+    assert.ok(text.includes("no TTFT samples yet"), `${name} must contain short English no-sample tooltip wording`);
+  }
+  assert.match(psText, /function Format-Latency/);
+  assert.match(macText, /function formatLatencyMs/);
+  assert.match(linuxText, /def format_latency_ms/);
+}
+
 // 运行时适配器：最新稳定版依赖策略 + 面向未来版本的自动适配接口。
 // macOS / Linux 为理论适配，这里只做纯参数与版本判定测试，不拉起真实 GUI。
 {
@@ -302,7 +324,9 @@ for (const rel of runtimeFiles) {
     line({ type: "assistant", uuid: "a3", parentUuid: "a2", timestamp: "2026-12-23T09:01:03.000Z", message: { content: [{ type: "text", text: "回答二" }], stop_reason: "end_turn", usage: { input_tokens: 200, cache_read_input_tokens: 1800, cache_creation_input_tokens: 0, output_tokens: 80 } } });
 
   await writeFile(file, head + turn1, "utf8");
-  assert.deepEqual(parseTranscriptFile(file), parseTranscriptText(head + turn1), "first full scan matches text parse");
+  const firstScan = parseTranscriptFile(file);
+  assert.deepEqual(firstScan, parseTranscriptText(head + turn1), "first full scan matches text parse");
+  assert.equal(firstScan.turnsList[0].ttftMs, 2000, "first-turn TTFT is recorded in turnsList");
 
   await writeFile(file, head + turn1 + turn2, "utf8");
   assert.deepEqual(parseTranscriptFile(file), parseTranscriptText(head + turn1 + turn2), "incremental append matches full text parse");
@@ -320,6 +344,56 @@ for (const rel of runtimeFiles) {
   // 截断重写：回退全量解析
   await writeFile(file, head + turn2, "utf8");
   assert.deepEqual(parseTranscriptFile(file), parseTranscriptText(head + turn2), "rewritten file falls back to full parse");
+  await rm(dir, { recursive: true, force: true });
+}
+
+// 首字延迟（TTFT）解析边界：无/非法时间戳、负向时间差、同轮多条 assistant、tool_result、无关条目，
+// 且增量解析与整文件解析完全一致。
+{
+  const t = (ms) => new Date(Date.UTC(2026, 0, 2, 0, 0, 0, ms)).toISOString();
+  const lines = [
+    JSON.stringify({ type: "runtime-config", contextWindow: 100000, model: "edge-model", timestamp: t(0) }),
+    JSON.stringify({ type: "attachment", uuid: "att0", timestamp: t(500), data: "irrelevant context" }),
+    // 非法提问时间戳：该轮不记录首字
+    JSON.stringify({ type: "user", uuid: "e-u1", timestamp: "not-a-date", origin: { kind: "human" }, message: { role: "user", content: [{ type: "text", text: "q1" }] } }),
+    JSON.stringify({ type: "assistant", uuid: "e-a1", parentUuid: "e-u1", timestamp: t(1200), message: { role: "assistant", content: [{ type: "text", text: "a1" }] } }),
+    // 早于提问时间或非法时间戳的 assistant 被忽略，后续有效条目才记录首字
+    JSON.stringify({ type: "user", uuid: "e-u2", timestamp: t(2000), origin: { kind: "human" }, message: { role: "user", content: [{ type: "text", text: "q2" }] } }),
+    JSON.stringify({ type: "assistant", uuid: "e-a2x", parentUuid: "e-u2", timestamp: "not-a-date", message: { role: "assistant", content: [{ type: "text", text: "invalid-ts" }] } }),
+    JSON.stringify({ type: "assistant", uuid: "e-a2", parentUuid: "e-u2", timestamp: t(1500), message: { role: "assistant", content: [{ type: "thinking", thinking: "x" }] } }),
+    JSON.stringify({ type: "assistant", uuid: "e-a2b", parentUuid: "e-a2", timestamp: t(2300), message: { role: "assistant", content: [{ type: "tool_use", name: "Read", input: {} }] } }),
+    // tool_result 用户消息不开始新轮、不重置首字
+    JSON.stringify({ type: "user", uuid: "e-u2t", parentUuid: "e-a2b", timestamp: t(2400), message: { role: "user", content: [{ type: "tool_result", tool_use_id: "c1", content: "ok" }] } }),
+    JSON.stringify({ type: "assistant", uuid: "e-a2c", parentUuid: "e-u2t", timestamp: t(2600), message: { role: "assistant", content: [{ type: "text", text: "a2" }], stop_reason: "end_turn" } }),
+    // 同一轮多个 assistant 共享时间戳只记一次
+    JSON.stringify({ type: "user", uuid: "e-u3", timestamp: t(3000), origin: { kind: "human" }, message: { role: "user", content: [{ type: "text", text: "q3" }] } }),
+    JSON.stringify({ type: "assistant", uuid: "e-a3", parentUuid: "e-u3", timestamp: t(3600), message: { role: "assistant", content: [{ type: "thinking", thinking: "y" }] } }),
+    JSON.stringify({ type: "assistant", uuid: "e-a3b", parentUuid: "e-a3", timestamp: t(3600), message: { role: "assistant", content: [{ type: "tool_use", name: "Read", input: {} }] } }),
+    // isMeta / isApiErrorMessage 合成或错误条目不计为首字，继续等待后续真实 assistant
+    JSON.stringify({ type: "user", uuid: "e-u4", timestamp: t(4000), origin: { kind: "human" }, message: { role: "user", content: [{ type: "text", text: "q4" }] } }),
+    JSON.stringify({ type: "assistant", uuid: "e-a4m", parentUuid: "e-u4", timestamp: t(4100), isMeta: true, message: { role: "assistant", content: [{ type: "text", text: "meta" }] } }),
+    JSON.stringify({ type: "assistant", uuid: "e-a4e", parentUuid: "e-u4", timestamp: t(4300), isApiErrorMessage: true, message: { role: "assistant", content: [{ type: "text", text: "api-error" }] } }),
+    JSON.stringify({ type: "assistant", uuid: "e-a4r", parentUuid: "e-u4", timestamp: t(4800), message: { role: "assistant", content: [{ type: "text", text: "real" }], stop_reason: "end_turn" } }),
+    // 缺失提问时间戳的新轮：保持 null，不产生样本
+    JSON.stringify({ type: "user", uuid: "e-u5", origin: { kind: "human" }, message: { role: "user", content: [{ type: "text", text: "q5" }] } }),
+    JSON.stringify({ type: "assistant", uuid: "e-a5", parentUuid: "e-u5", timestamp: t(5000), message: { role: "assistant", content: [{ type: "text", text: "a5" }], stop_reason: "end_turn" } }),
+  ];
+  const text = lines.join("\n") + "\n";
+  const parsed = parseTranscriptText(text);
+  assert.equal(parsed.turns, 5, "only human prompts create turns");
+  assert.deepEqual(
+    parsed.turnsList.map((turn) => turn.ttftMs),
+    [null, 300, 600, 800, null],
+    "TTFT edge cases: invalid/negative timestamps ignored, tool_result does not reset, shared timestamps record once, synthetic/error assistant entries skipped",
+  );
+
+  const dir = await mkdtemp(join(tmpdir(), "token-status-ttft-"));
+  const file = join(dir, "edge.jsonl");
+  const prefixText = lines.slice(0, 7).join("\n") + "\n";
+  await writeFile(file, prefixText, "utf8");
+  assert.deepEqual(parseTranscriptFile(file), parseTranscriptText(prefixText), "edge fixture prefix incremental parse matches text parse");
+  await writeFile(file, text, "utf8");
+  assert.deepEqual(parseTranscriptFile(file), parseTranscriptText(text), "edge fixture appended incremental parse matches text parse");
   await rm(dir, { recursive: true, force: true });
 }
 
@@ -389,13 +463,17 @@ for (const rel of runtimeFiles) {
   assert.equal(activeSwitch.nextDelayMs, 3000);
 
   assert.notEqual(statsSignature(base), statsSignature({ ...base, contextPercent: 0.5 }));
+  assert.notEqual(statsSignature(base), statsSignature({ ...base, ttftMs: 1200 }));
+  assert.notEqual(statsSignature(base), statsSignature({ ...base, ttftAvgMs: 1200 }));
+  assert.notEqual(statsSignature(base), statsSignature({ ...base, ttftSamples: 1 }));
 }
 
 // Linux 叠加条脚本语法检查 + 页脚像素校准算法验证（本机有可用 Python 3 时执行；不写入 __pycache__）。
 {
   const linuxOverlay = fileURLToPath(new URL("../overlay/overlay.linux.py", import.meta.url));
   const pythonCheck = [
-    "import ast, importlib.util, json, sys",
+    "import sys; sys.dont_write_bytecode = True",
+    "import ast, importlib.util, json",
     "path = sys.argv[1]",
     "with open(path, encoding='utf-8') as fh:",
     "    ast.parse(fh.read())",
@@ -408,7 +486,8 @@ for (const rel of runtimeFiles) {
     "        rows[y][x] = 120",
     "cols = list(range(200))",
     "res = mod.analyze_footer_rows(rows, cols, 1.0, 100, 200)",
-    "print(json.dumps({'ok': bool(res), 'center': None if not res else res['center_y'], 'height': None if not res else res['band_height'], 'gap': None if not res else [res['gap_l'], res['gap_r']]}))",
+    "lat = [mod.format_latency_ms(None), mod.format_latency_ms(850), mod.format_latency_ms(2600), mod.format_latency_ms(15000), mod.format_latency_ms(-5)]",
+    "print(json.dumps({'ok': bool(res), 'center': None if not res else res['center_y'], 'height': None if not res else res['band_height'], 'gap': None if not res else [res['gap_l'], res['gap_r']], 'lat': lat}))",
   ].join("\n");
   let verified = false;
   for (const python of ["python3", "python"]) {
@@ -422,6 +501,7 @@ for (const rel of runtimeFiles) {
       assert.equal(parsedResult.ok, true, "Linux footer calibration detects a synthetic content band");
       assert.ok(Math.abs(parsedResult.center - 41.5) < 0.01, `expected band center 41.5, got ${parsedResult.center}`);
       assert.equal(parsedResult.height, 12, "expected band height 12");
+      assert.deepEqual(parsedResult.lat, ["—", "850ms", "2.6s", "15.0s", "—"], "Linux latency formatter handles null/ms/s/negative");
       verified = true;
       break;
     } catch (error) {
@@ -429,7 +509,7 @@ for (const rel of runtimeFiles) {
       if (/SyntaxError/.test(stderr)) {
         throw new Error(`overlay.linux.py failed Python syntax check under ${python}: ${stderr.trim()}`);
       }
-      if (error && /expected band|calibration/.test(String(error.message || ""))) throw error;
+      if (error && /expected band|calibration|latency formatter/.test(String(error.message || ""))) throw error;
       // missing or broken interpreter on this host: try the next candidate
     }
   }
@@ -480,8 +560,40 @@ function transcriptLines() {
   ].join("\n") + "\n";
 }
 
+// 第二轮提问已写入但尚未产出 assistant：首字延迟应回退最近已记录轮次且不新增样本。
+function pendingTranscriptLines() {
+  const t = (ms) => new Date(Date.UTC(2026, 0, 1, 0, 0, 0, ms)).toISOString();
+  return [
+    JSON.stringify({ type: "runtime-config", contextWindow: 100000, model: "demo-model", timestamp: t(0) }),
+    JSON.stringify({
+      type: "user",
+      uuid: "p-u1",
+      timestamp: t(1000),
+      origin: { kind: "human" },
+      requestSetId: "p-turn-1",
+      message: { role: "user", content: [{ type: "text", text: "第一轮" }] },
+    }),
+    JSON.stringify({
+      type: "assistant",
+      uuid: "p-a1",
+      parentUuid: "p-u1",
+      timestamp: t(3500),
+      message: { role: "assistant", content: [{ type: "text", text: "回答一" }], stop_reason: "end_turn" },
+    }),
+    JSON.stringify({
+      type: "user",
+      uuid: "p-u2",
+      timestamp: t(6000),
+      origin: { kind: "human" },
+      requestSetId: "p-turn-2",
+      message: { role: "user", content: [{ type: "text", text: "第二轮尚未回答" }] },
+    }),
+  ].join("\n") + "\n";
+}
+
 await mkdir(join(homeDir, "projects", "Demo-Project"), { recursive: true });
 await mkdir(join(homeDir, "projects", "Other-Project"), { recursive: true });
+await mkdir(join(homeDir, "projects", "Pending-Project"), { recursive: true });
 await mkdir(appDataDir, { recursive: true });
 const transcriptFile = join(homeDir, "projects", "Demo-Project", `${sessionId}.jsonl`);
 await writeFile(transcriptFile, transcriptLines());
@@ -490,6 +602,11 @@ const oldTranscriptFile = join(homeDir, "projects", "Other-Project", `${oldSessi
 await writeFile(oldTranscriptFile, transcriptLines());
 const oldTime = new Date(Date.UTC(2025, 11, 31, 22, 0, 0));
 await utimes(oldTranscriptFile, oldTime, oldTime);
+const pendingSessionId = "sess-smoke-pending";
+const pendingTranscriptFile = join(homeDir, "projects", "Pending-Project", `${pendingSessionId}.jsonl`);
+await writeFile(pendingTranscriptFile, pendingTranscriptLines());
+const pendingTime = new Date(Date.UTC(2024, 0, 1, 0, 0, 0));
+await utimes(pendingTranscriptFile, pendingTime, pendingTime);
 
 function pageScript(html) {
   const match = /<script>([\s\S]*?)<\/script>/i.exec(html);
@@ -547,6 +664,8 @@ try {
   assert.equal(inline.mimeType, "text/html;profile=mcp-app");
   assert.deepEqual(inline._meta["qoder/ui"], { availableDisplayModes: ["inline", "fullscreen"], preferredDisplayMode: "inline" });
   assert.match(inline.text, /id="turns"/);
+  assert.match(inline.text, /id="lbl-ttft"/);
+  assert.match(inline.text, /id="ttft"/);
   assert.match(inline.text, /所有数据来源本地简易统计，仅供参考，如有错误，具体调用数据以服务提供方后台数据为准。/);
 
   const open = await call("tools/call", {
@@ -563,12 +682,16 @@ try {
   assert.equal(stats.turns, 2, "two human prompts");
   assert.equal(stats.steps, 3, "three model responses");
   assert.ok(stats.tokPerSec > 0, "generation speed estimated from timestamps");
+  assert.equal(stats.ttftMs, 2000, "latest turn TTFT from prompt to first assistant entry");
+  assert.equal(stats.ttftAvgMs, 1750, "TTFT average across sampled turns");
+  assert.equal(stats.ttftSamples, 2, "two turns carry TTFT samples");
   assert.ok(stats.totalTokens > 0, "estimated total tokens");
   assert.equal(stats.totalTokensEstimated, true);
   assert.ok(stats.cacheHit > 0 && stats.cacheHit < 1, "cache hit estimated in (0, 1)");
   assert.equal(stats.contextWindow, 100000);
   assert.ok(stats.contextPercent > 0 && stats.contextPercent < 1, "context percent falls back to transcript estimate");
   assert.match(open.result.content[0].text, /2 轮 3 步/);
+  assert.match(open.result.content[0].text, /首字 2\.0s/);
 
   const snap = await call("tools/call", { name: "token_status_snapshot", arguments: {} });
   assert.equal(snap.result.structuredContent.sessionId, sessionId, "snapshot reuses the last opened session");
@@ -586,6 +709,9 @@ try {
   assert.equal(httpBody.sessionId, sessionId);
   assert.equal(httpBody.turns, 2);
   assert.equal(httpBody.steps, 3);
+  assert.equal(httpBody.ttftMs, 2000);
+  assert.equal(httpBody.ttftAvgMs, 1750);
+  assert.equal(httpBody.ttftSamples, 2);
   assert.equal(httpBody.appearance, "dark", "appearance falls back to dark without app database");
   assert.equal((await fetch(`http://127.0.0.1:${httpPort}/missing`)).status, 404);
   assert.equal((await fetch(`http://127.0.0.1:${httpPort}/stats`, { method: "POST" })).status, 405);
@@ -644,9 +770,9 @@ try {
   }
   const list1 = await call("tools/call", { name: "token_status_sessions", arguments: { sessionId } });
   const data1 = list1.result.structuredContent;
-  assert.equal(data1.sessions.length, 2, "lists local project sessions");
+  assert.equal(data1.sessions.length, 3, "lists local project sessions");
   assert.equal(data1.currentSessionId, sessionId);
-  assert.match(list1.result.content[0].text, /2 个/);
+  assert.match(list1.result.content[0].text, /3 个/);
   const first1 = data1.sessions[0];
   assert.equal(first1.sessionId, sessionId);
   assert.equal(first1.current, true);
@@ -658,6 +784,9 @@ try {
   assert.equal(first1.project, "Demo-Project");
   assert.equal(first1.turns, 2);
   assert.equal(first1.steps, 3);
+  assert.equal(first1.ttftMs, 2000);
+  assert.equal(first1.ttftAvgMs, 1750);
+  assert.equal(first1.ttftSamples, 2);
   assert.ok(first1.tokPerSec > 0);
   assert.ok(first1.totalTokens > 0);
   assert.match(first1.title, /^会话 sess-smo/);
@@ -666,6 +795,16 @@ try {
   assert.equal(old1.active, false, "old session is marked inactive");
   assert.equal(old1.cached, false);
   assert.equal(old1.project, "Other-Project");
+  assert.equal(old1.ttftMs, 2000);
+  assert.equal(old1.ttftAvgMs, 1750);
+  assert.equal(old1.ttftSamples, 2);
+  const pending1 = data1.sessions[2];
+  assert.equal(pending1.sessionId, pendingSessionId);
+  assert.equal(pending1.project, "Pending-Project");
+  assert.equal(pending1.turns, 2);
+  assert.equal(pending1.ttftMs, 2500, "pending turn falls back to latest recorded TTFT");
+  assert.equal(pending1.ttftAvgMs, 2500);
+  assert.equal(pending1.ttftSamples, 1, "pending turn does not add a TTFT sample");
 
   const limited = await call("tools/call", { name: "token_status_sessions", arguments: { limit: 1, sessionId } });
   assert.equal(limited.result.structuredContent.sessions.length, 1, "limit caps the session list");
@@ -700,20 +839,30 @@ try {
   await writeFile(transcriptFile, transcriptLines() + extraLines + "\n");
   const list3 = await call("tools/call", { name: "token_status_sessions", arguments: { sessionId } });
   const data3 = list3.result.structuredContent;
+  assert.equal(data3.sessions.length, 3);
   assert.equal(data3.sessions[0].cached, false, "changed active session is recomputed");
   assert.equal(data3.sessions[0].turns, 3);
   assert.equal(data3.sessions[0].active, true);
+  assert.equal(data3.sessions[0].ttftMs, 2000);
+  assert.equal(data3.sessions[0].ttftAvgMs, 1833);
+  assert.equal(data3.sessions[0].ttftSamples, 3);
   assert.equal(data3.sessions[0].modelDisplay, "Demo-Model-V2");
   assert.equal(data3.sessions[0].reasoningEffort, "high");
   assert.equal(data3.sessions[0].modelSwitched, true, "model switch during task is detected");
   assert.equal(data3.sessions[1].modelSwitched, false);
   assert.equal(data3.sessions[1].cached, true, "idle session is not refreshed when another session changes");
   assert.equal(data3.sessions[1].active, false);
+  assert.equal(data3.sessions[2].sessionId, pendingSessionId);
+  assert.equal(data3.sessions[2].cached, true, "unchanged pending session reuses cached snapshot");
+  assert.equal(data3.sessions[2].ttftSamples, 1);
 
   const snapAfter = await call("tools/call", { name: "token_status_snapshot", arguments: { sessionId } });
   const snapAfterData = snapAfter.result.structuredContent;
   assert.equal(snapAfterData.cached, false, "changed session snapshot is recomputed");
   assert.equal(snapAfterData.turns, 3);
+  assert.equal(snapAfterData.ttftMs, 2000);
+  assert.equal(snapAfterData.ttftAvgMs, 1833);
+  assert.equal(snapAfterData.ttftSamples, 3);
   const snapAgain = await call("tools/call", { name: "token_status_snapshot", arguments: { sessionId } });
   assert.equal(snapAgain.result.structuredContent.cached, true, "idle session snapshot reuses last active data");
   assert.equal(snapAgain.result.structuredContent.updatedAt, snapAfterData.updatedAt);
@@ -737,13 +886,19 @@ try {
   assert.equal(projectData.compactionCount, 0, "project compactions aggregate");
   assert.ok(projectData.tokPerSecAvg > 0);
   assert.ok(projectData.tokPerSecMax >= projectData.tokPerSecMin && projectData.tokPerSecMin > 0);
+  assert.equal(projectData.ttftAvgMs, 1833, "project TTFT average aggregates sampled turns");
+  assert.equal(projectData.ttftSamples, 3);
   assert.match(projectResult.result.content[0].text, /Demo-Project/);
   const emptyProject = await call("tools/call", { name: "token_status_project", arguments: { projectKey: "No-Such-Project" } });
   assert.equal(emptyProject.result.structuredContent.sessionCount, 0);
+  assert.equal(emptyProject.result.structuredContent.ttftAvgMs, null);
+  assert.equal(emptyProject.result.structuredContent.ttftSamples, 0);
   const otherProject = await call("tools/call", { name: "token_status_project", arguments: { projectKey: "Other-Project" } });
   const otherData = otherProject.result.structuredContent;
   assert.equal(otherData.sessionCount, 1, "project summary only includes that project's sessions");
   assert.equal(otherData.turns, 2);
+  assert.equal(otherData.ttftAvgMs, 1750);
+  assert.equal(otherData.ttftSamples, 2);
   assert.notEqual(otherData.totalTokens, projectData.totalTokens, "different projects have independent totals");
 
   // --- Page script against a simulated host ---
@@ -826,6 +981,9 @@ try {
       turns: 2,
       steps: 265,
       tokPerSec: 56.4,
+      ttftMs: 2600,
+      ttftAvgMs: 2400,
+      ttftSamples: 3,
       totalTokens: 46300000,
       totalTokensEstimated: false,
       cacheHit: 0.99,
@@ -857,6 +1015,10 @@ try {
   assert.equal(node("#turns").textContent, "2");
   assert.equal(node("#steps").textContent, "265");
   assert.equal(node("#speed").textContent, "56");
+  assert.equal(node("#ttft").textContent, "2.6s");
+  assert.equal(node("#lbl-ttft").textContent, "首字");
+  assert.match(node("#speed-seg").title, /首字延迟：最近一轮从提问到首个模型输出的耗时（本地估算）/);
+  assert.match(node("#speed-seg").title, /最近一轮 2\.6s，平均 2\.4s（3 轮）/);
   assert.equal(node("#total").textContent, "46.3M");
   assert.equal(node("#cache").textContent, "99%");
   assert.equal(node("#ctx").textContent, "25%");
@@ -922,6 +1084,9 @@ try {
         turns: 2,
         steps: 265,
         tokPerSec: 56.4,
+        ttftMs: 2600,
+        ttftAvgMs: 2400,
+        ttftSamples: 3,
         totalTokens: 46300000,
         inputTokens: 46000000,
         outputTokens: 300000,
@@ -950,6 +1115,9 @@ try {
         turns: 1,
         steps: 2,
         tokPerSec: 20,
+        ttftMs: null,
+        ttftAvgMs: null,
+        ttftSamples: 0,
         totalTokens: 1200,
         inputTokens: 1000,
         outputTokens: 200,
@@ -983,6 +1151,8 @@ try {
   assert.match(listHtml, /当前/);
   assert.match(listHtml, /未活跃/);
   assert.match(listHtml, /最近活跃 \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/, "activity times use unified wording with date and local time");
+  assert.match(listHtml, /首字 2\.6s/, "session list bar shows latest TTFT");
+  assert.match(listHtml, /首字 —/, "session list shows placeholder when a session has no TTFT samples");
   assert.match(listHtml, /model-seg[\s\S]*DeepSeek-V4\.1-Flash-1214[\s\S]*高/);
   assert.match(listHtml, /任务过程中曾切换过模型/);
   assert.ok(!listHtml.includes("⚡"), "no lightning icon in model label");
@@ -1017,6 +1187,8 @@ try {
     tokPerSecAvg: 56.4,
     tokPerSecMax: 88.2,
     tokPerSecMin: 12.5,
+    ttftAvgMs: 2400,
+    ttftSamples: 3,
     totalTokensEstimated: false,
   };
   deliver({ id: projectPoll.id, result: { content: [{ type: "text", text: "ok" }], structuredContent: projectSample } });
@@ -1092,10 +1264,40 @@ try {
   assert.match(enHtml, /This project: 2 local sessions/);
   assert.match(enHtml, /DeepSeek-V4\.1-Flash-1214[\s\S]*High/);
   assert.match(enHtml, /Model switched during this task/);
+  assert.match(enHtml, /TTFT 2\.6s/, "English session list uses TTFT label");
+  assert.match(enHtml, /TTFT —/, "English session list shows TTFT placeholder");
+  assert.equal(node("#lbl-ttft").textContent, "TTFT", "inline label switches to English");
+  assert.match(node("#speed-seg").title, /time to first token/i);
+  assert.match(node("#speed-seg").title, /latest 2\.6s, avg 2\.4s \(3 turns\)/);
   assert.ok(!enHtml.includes("上下文压缩次数") && !enHtml.includes("请求总次数") && !enHtml.includes("最近活跃"), "English labels replace Chinese UI text");
   deliver({ method: "ui/notifications/host-context-changed", params: { theme: "light", displayMode: "inline", locale: "zh-CN" } });
   assert.equal(node("#root").dataset.mode, "inline");
   assert.equal(node("#panel-title").textContent, "Token 状态栏");
+  assert.equal(node("#lbl-ttft").textContent, "首字");
+
+  // 无样本 / 亚秒级 / 非法值占位：保留说明文案并显示 —，亚秒使用 ms。
+  deliver({
+    method: "ui/notifications/tool-result",
+    params: sample({ ttftMs: null, ttftAvgMs: null, ttftSamples: 0 }),
+  });
+  await flush();
+  assert.equal(node("#ttft").textContent, "—");
+  assert.match(node("#speed-seg").title, /最近一轮从提问到首个模型输出的耗时（本地估算）/);
+  assert.match(node("#speed-seg").title, /最近一轮 —/);
+  assert.ok(!node("#speed-seg").title.includes("平均"), "no average shown without TTFT samples");
+  deliver({
+    method: "ui/notifications/tool-result",
+    params: sample({ ttftMs: 850, ttftAvgMs: 900, ttftSamples: 1 }),
+  });
+  await flush();
+  assert.equal(node("#ttft").textContent, "850ms");
+  assert.match(node("#speed-seg").title, /最近一轮 850ms，平均 900ms（1 轮）/);
+  deliver({
+    method: "ui/notifications/tool-result",
+    params: sample({ ttftMs: -5, ttftAvgMs: null, ttftSamples: 0 }),
+  });
+  await flush();
+  assert.equal(node("#ttft").textContent, "—");
 
   deliver({ id: "close", method: "ui/resource-teardown" });
   await flush();
@@ -1104,7 +1306,7 @@ try {
   assert.equal(events.size, 0, "window listeners removed on teardown");
 
   console.log(
-    "Passed: MCP tools/resources, argument validation, transcript metrics fixture, local project session list and idle snapshot cache, project detail aggregate, entrypoints, page handshake, initial render, minute-level polling with unchanged-DOM skip, fullscreen session list and project detail expansion, error state, theme/fullscreen handling, teardown cleanup, latest-stable runtime adapters (PowerShell 7 only / macOS 12+ JXA / Linux Python 3.10+ GTK 3.24+ X11), the future-version adapter hook, the 3-second live bar / 30-second idle stop / task-switch refresh policy, and the Linux X11 footer-calibration algorithm.",
+    "Passed: MCP tools/resources, argument validation, transcript metrics fixture, TTFT parsing/aggregation boundaries, local project session list and idle snapshot cache, project detail aggregate, entrypoints, page handshake, initial render, minute-level polling with unchanged-DOM skip, fullscreen session list and project detail expansion, TTFT display/placeholder in inline and list views, error state, theme/fullscreen handling, teardown cleanup, latest-stable runtime adapters (PowerShell 7 only / macOS 12+ JXA / Linux Python 3.10+ GTK 3.24+ X11), the future-version adapter hook, the 3-second live bar / 30-second idle stop / task-switch refresh policy, the Linux X11 footer-calibration algorithm, and three-platform overlay TTFT wiring.",
   );
 } finally {
   for (const item of pending.values()) clearTimeout(item.timer);

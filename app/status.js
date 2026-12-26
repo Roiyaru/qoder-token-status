@@ -19,6 +19,7 @@ const els = {
   turns: document.querySelector("#turns"),
   steps: document.querySelector("#steps"),
   speed: document.querySelector("#speed"),
+  ttft: document.querySelector("#ttft"),
   total: document.querySelector("#total"),
   cache: document.querySelector("#cache"),
   ctx: document.querySelector("#ctx"),
@@ -38,6 +39,7 @@ const els = {
   panelEmpty: document.querySelector("#panel-empty"),
   lblTurns: document.querySelector("#lbl-turns"),
   lblSteps: document.querySelector("#lbl-steps"),
+  lblTtft: document.querySelector("#lbl-ttft"),
   lblCache: document.querySelector("#lbl-cache"),
   error: document.querySelector("#error"),
 };
@@ -100,6 +102,12 @@ function formatDateTime(iso) {
   );
 }
 
+function formatLatencyMs(value) {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return "—";
+  if (value < 1000) return `${Math.round(value)}ms`;
+  return `${(value / 1000).toFixed(1)}s`;
+}
+
 function sessionTimeText(session) {
   const text = formatDateTime(session?.updatedAt);
   return text ? `${T("最近活跃", "Last active")} ${text}` : "";
@@ -121,8 +129,9 @@ function updateStaticTexts() {
   els.panelEmpty.textContent = T("暂无本地项目会话数据", "No local project session data");
   els.lblTurns.textContent = T("轮", "turns");
   els.lblSteps.textContent = T("步", "steps");
+  els.lblTtft.textContent = T("首字", "TTFT");
   els.lblCache.textContent = T("缓存命中", "cache hit");
-  els.speedSeg.title = T("轮数与步数 · 输出速度", "Turns & steps · output speed");
+  els.speedSeg.title = T("轮数、步数、输出速度与首字延迟", "Turns, steps, output speed & time to first token");
   els.totalSeg.title = T("累计 token 与缓存命中率", "Total tokens & cache hit rate");
   els.ctxSeg.title = T("上下文占用", "Context usage");
   els.bar.setAttribute?.("aria-label", T("当前会话 Token 状态", "Current session token status"));
@@ -134,11 +143,14 @@ function normalizeStats(stats) {
   const steps = Math.max(0, Math.round(Number(stats?.steps) || 0));
   const totalTokens = Math.max(0, Number(stats?.totalTokens) || 0);
   const speedTxt = Number(stats?.tokPerSec) > 0 ? String(Math.round(Number(stats.tokPerSec))) : "—";
+  const ttftTxt = formatLatencyMs(stats?.ttftMs);
+  const ttftAvgTxt = formatLatencyMs(stats?.ttftAvgMs);
+  const ttftSamples = Number.isFinite(Number(stats?.ttftSamples)) ? Math.max(0, Math.round(Number(stats.ttftSamples))) : 0;
   const cacheTxt = steps > 0 ? `${Math.round(clamp01(Number(stats?.cacheHit) || 0) * 100)}%` : "—";
   const rawCtx = stats?.contextPercent;
   const ctxPct = typeof rawCtx === "number" && Number.isFinite(rawCtx) ? clamp01(rawCtx) : null;
   const ctxTxt = ctxPct === null ? "—" : `${Math.round(ctxPct * 100)}%`;
-  return { turns, steps, totalTokens, speedTxt, cacheTxt, ctxPct, ctxTxt };
+  return { turns, steps, totalTokens, speedTxt, ttftTxt, ttftAvgTxt, ttftSamples, cacheTxt, ctxPct, ctxTxt };
 }
 
 function ringSvg(ctxPct) {
@@ -189,8 +201,8 @@ function barHTML(stats) {
   const n = normalizeStats(stats);
   const ring = ringSvg(n.ctxPct);
   const first = T(
-    `${n.turns} 轮 ${n.steps} 步 · ${n.speedTxt} tok/s`,
-    `${n.turns} turns ${n.steps} steps · ${n.speedTxt} tok/s`,
+    `${n.turns} 轮 ${n.steps} 步 · ${n.speedTxt} tok/s · 首字 ${n.ttftTxt}`,
+    `${n.turns} turns ${n.steps} steps · ${n.speedTxt} tok/s · TTFT ${n.ttftTxt}`,
   );
   const second = T(
     `${fmtTokens(n.totalTokens)} tok · 缓存命中 ${n.cacheTxt}`,
@@ -257,6 +269,7 @@ function renderSingle(stats) {
   els.turns.textContent = String(n.turns);
   els.steps.textContent = String(n.steps);
   els.speed.textContent = n.speedTxt;
+  els.ttft.textContent = n.ttftTxt;
   els.total.textContent = fmtTokens(n.totalTokens);
   els.cache.textContent = n.cacheTxt;
   els.ctx.textContent = n.ctxTxt;
@@ -266,9 +279,16 @@ function renderSingle(stats) {
   els.ring.style.strokeDashoffset = String(RING_CIRCUMFERENCE * (1 - pct));
   els.ctxSeg.dataset.level = pct >= 0.95 ? "danger" : pct >= 0.8 ? "warn" : "ok";
 
+  const ttftDetail =
+    n.ttftSamples > 0
+      ? T(
+          `；最近一轮 ${n.ttftTxt}，平均 ${n.ttftAvgTxt}（${n.ttftSamples} 轮）`,
+          `; latest ${n.ttftTxt}, avg ${n.ttftAvgTxt} (${n.ttftSamples} turns)`,
+        )
+      : T(`；最近一轮 ${n.ttftTxt}`, `; latest ${n.ttftTxt}`);
   els.speedSeg.title = T(
-    `本会话 ${n.turns} 轮 · ${n.steps} 步；输出速度约 ${n.speedTxt} tok/s（本地估算）`,
-    `This session: ${n.turns} turns · ${n.steps} steps; output speed ≈ ${n.speedTxt} tok/s (local estimate)`,
+    `本会话 ${n.turns} 轮 · ${n.steps} 步；输出速度约 ${n.speedTxt} tok/s（本地估算）；首字延迟：最近一轮从提问到首个模型输出的耗时（本地估算）${ttftDetail}`,
+    `This session: ${n.turns} turns · ${n.steps} steps; output speed ≈ ${n.speedTxt} tok/s (local estimate); time to first token: elapsed from prompt to first model output for the latest turn (local estimate)${ttftDetail}`,
   );
   els.totalSeg.title = T(
     `累计 ${fmtTokens(n.totalTokens)} tokens${stats.totalTokensEstimated ? "（进行中轮次为本地估算）" : ""}；缓存命中率 ${n.cacheTxt}`,
@@ -679,7 +699,7 @@ if (window.parent === window) {
 } else {
   request("ui/initialize", {
     protocolVersion: "2026-01-26",
-    appInfo: { name: "qoder-token-status", version: "0.6.7" },
+    appInfo: { name: "qoder-token-status", version: "0.6.8" },
     appCapabilities: { availableDisplayModes: ["inline", "fullscreen"] },
   })
     .then((result) => {

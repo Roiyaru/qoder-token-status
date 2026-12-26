@@ -64,7 +64,7 @@ function T([string]$zh, [string]$en) {
 # 新实例等待接手单实例互斥量。旧实例若仍连着同端口的新服务不会因请求失败退出，
 # 改为版本握手：/stats 返回 serverVersion，与脚本版本不一致的旧实例自行退出。
 # 等待窗口放宽到约 20 秒，覆盖旧实例静默探活（15 秒）才发现版本差异的情况。
-$script:ScriptVersion = "0.6.7"
+$script:ScriptVersion = "0.6.8"
 $mutex = New-Object System.Threading.Mutex($false, "Local\QoderTokenStatusOverlay_v1")
 $acquired = $false
 for ($i = 0; $i -lt 80 -and -not $acquired; $i++) {
@@ -360,6 +360,9 @@ $script:IsIdle = $false
 $script:WasForeground = $false
 $script:HoverLogs = 0
 $script:TipCtxDetail = ""
+$script:TtftText = "—"
+$script:TtftAvgText = "—"
+$script:TtftSamples = 0
 # SetWindowPos 节流：仅在位置变化或重新显示时重设置顶，避免 5Hz 无意义的 Z 序变更
 $script:LastPosKey = ""
 $script:NeedTopmost = $true
@@ -470,7 +473,7 @@ $seg1.Margin = [System.Windows.Thickness]::new(0, 0, 22, 0)
 $icon1 = New-Icon $gaugeData 14
 $icon1.Margin = [System.Windows.Thickness]::new(0, 0, 5, 0)
 [void]$seg1.Children.Add($icon1)
-$script:Text1 = New-StatText (T "— 轮 — 步 · — tok/s" "— turns — steps · — tok/s")
+$script:Text1 = New-StatText (T "— 轮 — 步 · — tok/s · 首字 —" "— turns — steps · — tok/s · TTFT —")
 [void]$seg1.Children.Add($script:Text1)
 [void]$root.Children.Add($seg1)
 
@@ -647,6 +650,15 @@ function Format-Tokens([double]$n) {
   if ($n -ge 1e3) { return ($n / 1e3).ToString("0.0", $inv) + "K" }
   return [Math]::Round($n).ToString($inv)
 }
+function Format-Latency($value) {
+  if ($null -eq $value) { return "—" }
+  $inv = [System.Globalization.CultureInfo]::InvariantCulture
+  $num = 0.0
+  try { $num = [double]$value } catch { return "—" }
+  if ([double]::IsNaN($num) -or [double]::IsInfinity($num) -or $num -lt 0) { return "—" }
+  if ($num -lt 1000) { return [Math]::Round($num).ToString($inv) + "ms" }
+  return ($num / 1000.0).ToString("0.0", $inv) + "s"
+}
 function Clamp01([double]$v) {
   if ($v -lt 0) { return 0.0 }
   if ($v -gt 1) { return 1.0 }
@@ -659,6 +671,15 @@ function Apply-Stats($stats) {
   $turns = [Math]::Max(0, [Math]::Round([double]$stats.turns))
   $steps = [Math]::Max(0, [Math]::Round([double]$stats.steps))
   $speed = if ([double]$stats.tokPerSec -gt 0) { [Math]::Round([double]$stats.tokPerSec).ToString($inv) } else { "—" }
+  $ttftText = Format-Latency $stats.ttftMs
+  $ttftAvgText = Format-Latency $stats.ttftAvgMs
+  $ttftSamples = 0
+  if ($null -ne $stats.ttftSamples) {
+    try { $ttftSamples = [Math]::Max(0, [int][Math]::Round([double]$stats.ttftSamples)) } catch { $ttftSamples = 0 }
+  }
+  $script:TtftText = $ttftText
+  $script:TtftAvgText = $ttftAvgText
+  $script:TtftSamples = $ttftSamples
   $total = Format-Tokens ([Math]::Max(0.0, [double]$stats.totalTokens))
   if ($steps -gt 0) { $cache = ([Math]::Round((Clamp01 ([double]$stats.cacheHit)) * 100)).ToString($inv) + "%" } else { $cache = "—" }
   $ctxPct = $null
@@ -672,10 +693,10 @@ function Apply-Stats($stats) {
   }
 
   if ($script:Lang -eq "en") {
-    $script:Text1.Text = "$turns turns $steps steps · $speed tok/s"
+    $script:Text1.Text = "$turns turns $steps steps · $speed tok/s · TTFT $ttftText"
     $script:Text2.Text = "$total tok · cache hit $cache"
   } else {
-    $script:Text1.Text = "$turns 轮 $steps 步 · $speed tok/s"
+    $script:Text1.Text = "$turns 轮 $steps 步 · $speed tok/s · 首字 $ttftText"
     $script:Text2.Text = "$total tok · 缓存命中 $cache"
   }
   $script:Text3.Text = $ctx
@@ -689,7 +710,12 @@ function Apply-Stats($stats) {
 function Get-SegmentTip([int]$seg) {
   switch ($seg) {
     1 {
-      return T "本会话的对话轮数、模型请求步数与输出速度（本地估算）" "Conversation turns, model request steps and output speed for this session (local estimate)"
+      if ($script:Lang -eq "en") {
+        $detail = if ($script:TtftSamples -gt 0) { "latest $($script:TtftText) · avg $($script:TtftAvgText) ($($script:TtftSamples) turns)" } else { "no TTFT samples yet" }
+        return "Session turns/steps/speed & TTFT (local estimate); $detail"
+      }
+      $detail = if ($script:TtftSamples -gt 0) { "最近 $($script:TtftText) · 平均 $($script:TtftAvgText)（$($script:TtftSamples) 轮）" } else { "暂无首字记录" }
+      return "本会话的轮/步/输出速度与首字延迟（本地估算）；$detail"
     }
     2 {
       return T "累计消耗 token 与缓存命中率（完成轮次取真实值，进行中为估算）" "Total tokens consumed and cache hit rate (real values for completed turns, estimated for the current turn)"
@@ -701,7 +727,7 @@ function Get-SegmentTip([int]$seg) {
 
 function Get-StatsSignature($json) {
   $fields = @(
-    "sessionId", "title", "turns", "steps", "tokPerSec", "totalTokens", "inputTokens", "outputTokens",
+    "sessionId", "title", "turns", "steps", "tokPerSec", "ttftMs", "ttftAvgMs", "ttftSamples", "totalTokens", "inputTokens", "outputTokens",
     "cachedTokens", "cacheHit", "compactionCount", "contextPercent", "contextTokens", "contextWindow",
     "model", "reasoningEffort", "updatedAt"
   )

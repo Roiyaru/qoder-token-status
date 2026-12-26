@@ -122,6 +122,20 @@ def fmt_tokens(number):
     return str(round(number))
 
 
+def format_latency_ms(value):
+    if value is None or isinstance(value, bool):
+        return "—"
+    try:
+        num = float(value)
+    except Exception:
+        return "—"
+    if not math.isfinite(num) or num < 0:
+        return "—"
+    if num < 1000:
+        return "%dms" % int(math.floor(num + 0.5))
+    return "%.1fs" % (num / 1000.0)
+
+
 def clamp01(value):
     return min(1.0, max(0.0, value))
 
@@ -727,7 +741,7 @@ def main():
     stats_source_id = None
 
     SIGNATURE_FIELDS = (
-        "sessionId", "title", "turns", "steps", "tokPerSec", "totalTokens", "inputTokens", "outputTokens",
+        "sessionId", "title", "turns", "steps", "tokPerSec", "ttftMs", "ttftAvgMs", "ttftSamples", "totalTokens", "inputTokens", "outputTokens",
         "cachedTokens", "cacheHit", "compactionCount", "contextPercent", "contextTokens", "contextWindow",
         "model", "reasoningEffort", "updatedAt",
     )
@@ -866,6 +880,14 @@ def main():
         steps = max(0, round(float(stats.get("steps") or 0)))
         speed_raw = float(stats.get("tokPerSec") or 0)
         speed = str(round(speed_raw)) if speed_raw > 0 else "—"
+        ttft = format_latency_ms(stats.get("ttftMs"))
+        ttft_avg = format_latency_ms(stats.get("ttftAvgMs"))
+        try:
+            ttft_samples = int(round(float(stats.get("ttftSamples") or 0)))
+        except Exception:
+            ttft_samples = 0
+        if ttft_samples < 0:
+            ttft_samples = 0
         total = fmt_tokens(max(0.0, float(stats.get("totalTokens") or 0)))
         cache = ("%d%%" % round(clamp01(float(stats.get("cacheHit") or 0)) * 100)) if steps > 0 else "—"
         raw_ctx = stats.get("contextPercent")
@@ -882,14 +904,21 @@ def main():
             parts = "%s / %s tokens" % (fmt_tokens(float(stats.get("contextTokens") or 0)), fmt_tokens(window))
             tip_ctx_detail = (": approx. " + parts) if lang == "en" else ("：约 " + parts)
         if lang == "en":
-            t1 = "%d turns %d steps · %s tok/s" % (turns, steps, speed)
+            t1 = "%d turns %d steps · %s tok/s · TTFT %s" % (turns, steps, speed, ttft)
             t2 = "%s tok · cache hit %s" % (total, cache)
+            if ttft_samples > 0:
+                tip1 = "Session turns/steps/speed & TTFT (local estimate); latest %s · avg %s (%d turns)" % (ttft, ttft_avg, ttft_samples)
+            else:
+                tip1 = "Session turns/steps/speed & TTFT (local estimate); no TTFT samples yet"
         else:
-            t1 = "%d 轮 %d 步 · %s tok/s" % (turns, steps, speed)
+            t1 = "%d 轮 %d 步 · %s tok/s · 首字 %s" % (turns, steps, speed, ttft)
             t2 = "%s tok · 缓存命中 %s" % (total, cache)
+            if ttft_samples > 0:
+                tip1 = "本会话的轮/步/输出速度与首字延迟（本地估算）；最近 %s · 平均 %s（%d 轮）" % (ttft, ttft_avg, ttft_samples)
+            else:
+                tip1 = "本会话的轮/步/输出速度与首字延迟（本地估算）；暂无首字记录"
         tips = [
-            T("本会话的对话轮数、模型请求步数与输出速度（本地估算）",
-              "Conversation turns, model request steps and output speed for this session (local estimate)"),
+            tip1,
             T("累计消耗 token 与缓存命中率（完成轮次取真实值，进行中为估算）",
               "Total tokens consumed and cache hit rate (real values for completed turns, estimated for the current turn)"),
             T("上下文占用", "Context usage") + tip_ctx_detail,

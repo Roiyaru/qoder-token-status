@@ -143,6 +143,7 @@ function createTranscriptScan() {
     chain: null,
     prevInput: 0,
     curTurn: null,
+    promptTs: null,
   };
 }
 
@@ -176,13 +177,30 @@ function feedLine(ctx, raw) {
         turnId: typeof entry.requestSetId === "string" && entry.requestSetId ? entry.requestSetId : entry.uuid || null,
         estTotal: 0,
         steps: 0,
+        ttftMs: null,
       };
+      ctx.promptTs = Number.isFinite(ts) ? ts : null;
       ctx.s.turnsList.push(ctx.curTurn);
     }
     ctx.s.ctxTokens += estimateTokens(contentToText(message.content, true));
     if (Number.isFinite(ts)) ctx.lastTs = ts;
     ctx.lastAssistantUuid = entry.uuid ?? null;
     return;
+  }
+
+  // 首字延迟：该轮首个有效时间戳的真实 assistant 条目（thinking/text/tool_use 均算）；
+  // 合成/错误条目（isApiErrorMessage / isMeta）不计入，继续等待后续真实 assistant。
+  // 无效时间戳或早于提问时间则忽略并等待后续条目；每轮仅记录首次。
+  const syntheticAssistant = Boolean(entry.isApiErrorMessage || entry.isMeta);
+  if (
+    !syntheticAssistant &&
+    ctx.curTurn &&
+    ctx.curTurn.ttftMs === null &&
+    Number.isFinite(ctx.promptTs) &&
+    Number.isFinite(ts) &&
+    ts >= ctx.promptTs
+  ) {
+    ctx.curTurn.ttftMs = Math.round(Math.max(0, ts - ctx.promptTs));
   }
 
   const continues = ctx.chain && entry.parentUuid && entry.parentUuid === ctx.lastAssistantUuid;
@@ -570,12 +588,36 @@ function buildSessionStats(sessionId, transcript, db) {
   const outputTokens = Math.max(0, Math.round(totalTokens) - inputTokens);
   const cachedTokens = Math.max(0, Math.min(inputTokens, Math.round(inputTokens * cacheHit)));
 
+  // 首字延迟（TTFT）：最近一轮有记录的值为展示值（新轮尚未产出首字时沿用最近一次），
+  // 平均值只统计有记录的轮次。
+  let ttftLatest = null;
+  let ttftSum = 0;
+  let ttftSamples = 0;
+  for (let i = transcript.turnsList.length - 1; i >= 0; i -= 1) {
+    const value = transcript.turnsList[i]?.ttftMs;
+    if (typeof value === "number" && Number.isFinite(value)) {
+      if (ttftLatest === null) ttftLatest = value;
+    }
+  }
+  for (const turn of transcript.turnsList) {
+    const value = turn?.ttftMs;
+    if (typeof value === "number" && Number.isFinite(value)) {
+      ttftSum += value;
+      ttftSamples += 1;
+    }
+  }
+  const ttftAvgMs = ttftSamples > 0 ? Math.round(ttftSum / ttftSamples) : null;
+  const ttftMs = ttftLatest === null ? null : Math.round(ttftLatest);
+
   return {
     sessionId,
     title: db.title || null,
     turns,
     steps,
     tokPerSec: round(tokPerSec, 1),
+    ttftMs,
+    ttftAvgMs,
+    ttftSamples,
     totalTokens,
     inputTokens,
     outputTokens,
@@ -1139,6 +1181,9 @@ export async function listProjectSessions(options = {}) {
           turns: stats.turns,
           steps: stats.steps,
           tokPerSec: stats.tokPerSec,
+          ttftMs: stats.ttftMs,
+          ttftAvgMs: stats.ttftAvgMs,
+          ttftSamples: stats.ttftSamples,
           totalTokens: stats.totalTokens,
           inputTokens: stats.inputTokens,
           outputTokens: stats.outputTokens,
@@ -1203,6 +1248,8 @@ export async function getProjectStats(projectKey) {
   let compactionCount = 0;
   let maxSpeed = null;
   let minSpeed = null;
+  let ttftSamples = 0;
+  let ttftWeightedSum = 0;
   for (const session of sessions) {
     turns += Number(session.turns) || 0;
     steps += Number(session.steps) || 0;
@@ -1213,6 +1260,11 @@ export async function getProjectStats(projectKey) {
     rawOutputTokens += Number(session.rawOutputTokens) || 0;
     genMs += Number(session.genMs) || 0;
     compactionCount += Number(session.compactionCount) || 0;
+    const samples = Number(session.ttftSamples);
+    if (Number.isFinite(samples) && samples > 0 && typeof session.ttftAvgMs === "number" && Number.isFinite(session.ttftAvgMs)) {
+      ttftSamples += samples;
+      ttftWeightedSum += session.ttftAvgMs * samples;
+    }
     if (typeof session.stepSpeedMax === "number" && Number.isFinite(session.stepSpeedMax)) {
       if (maxSpeed === null || session.stepSpeedMax > maxSpeed) maxSpeed = session.stepSpeedMax;
     }
@@ -1222,6 +1274,7 @@ export async function getProjectStats(projectKey) {
   }
   const cacheHit = inputTokens > 0 ? round(clamp(cachedTokens / inputTokens, 0, 1), 4) : 0;
   const tokPerSecAvg = genMs > 0 && rawOutputTokens > 0 ? round(rawOutputTokens / (genMs / 1000), 1) : 0;
+  const ttftAvgMs = ttftSamples > 0 ? Math.round(ttftWeightedSum / ttftSamples) : null;
   return {
     projectKey: key,
     project: sessions[0]?.project || null,
@@ -1239,6 +1292,8 @@ export async function getProjectStats(projectKey) {
     tokPerSecAvg,
     tokPerSecMax: maxSpeed === null ? null : round(maxSpeed, 1),
     tokPerSecMin: minSpeed === null ? null : round(minSpeed, 1),
+    ttftAvgMs,
+    ttftSamples,
     totalTokensEstimated: sessions.some((session) => session.totalTokensEstimated),
   };
 }

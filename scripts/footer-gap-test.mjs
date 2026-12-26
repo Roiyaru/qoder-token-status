@@ -77,7 +77,8 @@ for (const sc of scenarios) {
 // ---------- Linux (Python) ----------
 const pyCases = scenarios.map((sc) => ({ name: sc.name, rows: makeStrip(sc.clusters), exclude: sc.exclude }));
 const pyScript = `
-import json, sys
+import sys; sys.dont_write_bytecode = True
+import json
 sys.path.insert(0, ${JSON.stringify(repo + "/overlay")})
 import importlib.util
 spec = importlib.util.spec_from_file_location("ol", ${JSON.stringify(repo + "/overlay/overlay.linux.py")})

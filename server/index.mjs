@@ -9,7 +9,7 @@ import { superviseOverlay } from "./overlay.mjs";
 
 const RESOURCE_INLINE = "ui://qoder-token-status/status.html";
 const RESOURCE_VIEW = "ui://qoder-token-status/panel.html";
-const SERVER_INFO = { name: "qoder-token-status", version: "0.6.7" };
+const SERVER_INFO = { name: "qoder-token-status", version: "0.6.8" };
 
 const SESSION_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
 const LOCAL_HTTP_PORT = Number(process.env.QODER_TOKEN_STATUS_PORT) || 47821;
@@ -48,8 +48,8 @@ const tools = [
     name: "open_token_status",
     title: tr("Token 状态栏", "Token Status Bar"),
     description: tr(
-      "在当前对话中显示本会话的 token 状态栏：轮/步、生成速度 tok/s、累计 token、缓存命中率与上下文占用。本地只读统计，不联网。",
-      "Show this session's token status bar in the current conversation: turns/steps, tok/s, total tokens, cache hit rate and context usage. Local read-only stats, no network.",
+      "在当前对话中显示本会话的 token 状态栏：轮/步、生成速度 tok/s、首字延迟（TTFT）、累计 token、缓存命中率与上下文占用。本地只读统计，不联网。",
+      "Show this session's token status bar in the current conversation: turns/steps, tok/s, time to first token (TTFT), total tokens, cache hit rate and context usage. Local read-only stats, no network.",
     ),
     inputSchema: emptySchema,
     annotations: { readOnlyHint: true },
@@ -127,21 +127,27 @@ function fmtTokens(n) {
   return String(Math.round(n));
 }
 
+function fmtLatency(value) {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return "—";
+  return value < 1000 ? `${Math.round(value)}ms` : `${(value / 1000).toFixed(1)}s`;
+}
+
 function describe(stats) {
   if (!stats.sessionId) return tr("未找到可统计的会话数据。", "No session data available to summarize.");
   const speed = stats.tokPerSec > 0 ? `${Math.round(stats.tokPerSec)} tok/s` : "— tok/s";
+  const ttft = fmtLatency(stats.ttftMs);
   const cache = stats.steps > 0 ? `${Math.round(stats.cacheHit * 100)}%` : "—";
   const ctx = stats.contextPercent == null ? "—" : `${Math.round(stats.contextPercent * 100)}%`;
   if (detectInterfaceLanguage() === "en") {
     return (
       `Current session token status (local stats): ${stats.turns} turns ${stats.steps} steps · ${speed} · ` +
-      `${fmtTokens(stats.totalTokens)} tok${stats.totalTokensEstimated ? " (current turn estimated)" : ""} · ` +
+      `TTFT ${ttft} · ${fmtTokens(stats.totalTokens)} tok${stats.totalTokensEstimated ? " (current turn estimated)" : ""} · ` +
       `cache hit ${cache} · context usage ${ctx}`
     );
   }
   return (
     `当前会话 Token 状态（本地统计）：${stats.turns} 轮 ${stats.steps} 步 · ${speed} · ` +
-    `${fmtTokens(stats.totalTokens)} tok${stats.totalTokensEstimated ? "（进行中轮次为估算）" : ""} · ` +
+    `首字 ${ttft} · ${fmtTokens(stats.totalTokens)} tok${stats.totalTokensEstimated ? "（进行中轮次为估算）" : ""} · ` +
     `缓存命中 ${cache} · 上下文占用 ${ctx}`
   );
 }

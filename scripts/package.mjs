@@ -23,7 +23,9 @@ function collect(rel) {
   if (!stat.isDirectory()) return [];
   const out = [];
   for (const entry of fs.readdirSync(full, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+    if (entry.isDirectory() && entry.name === "__pycache__") continue;
     if (SKIP.has(entry.name) || entry.name.endsWith(".log")) continue;
+    if (entry.isFile() && entry.name.endsWith(".pyc")) continue;
     const child = path.join(rel, entry.name);
     if (entry.isDirectory()) out.push(...collect(child));
     else if (entry.isFile()) out.push(path.join(root, child));

@@ -4,14 +4,14 @@
 
 # Token 状态栏 · qoder-token-status
 
-**在 Qoder CN 主界面底部中间实时显示当前会话的 Token 状态栏：轮/步、tok/s、累计 token、缓存命中率与上下文占用。**
+**在 Qoder CN 主界面底部中间实时显示当前会话的 Token 状态栏：轮/步、tok/s、首字延迟（TTFT）、累计 token、缓存命中率与上下文占用。**
 
 [简体中文](README.md) · [English](README.en.md)
 
 [![安装插件 · Qoder 官方插件市场](https://img.shields.io/badge/Qoder%20Marketplace-Install%20Plugin-2ea44f?style=for-the-badge)](https://qoder.cn/marketplace/plugin?id=f8cfcb0c-9023-4fc5-b432-c9c0583ea684)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-0.6.7-blue.svg)](dist/qoder-token-status-0.6.7.zip)
+[![Version](https://img.shields.io/badge/version-0.6.8-blue.svg)](dist/qoder-token-status-0.6.8.zip)
 [![Platform](https://img.shields.io/badge/Qoder%20CN-Desktop%20%C2%B7%20Windows%20%C2%B7%20macOS%20%C2%B7%20Linux-lightgrey.svg)](#兼容性与已知限制)
 [![Local only](https://img.shields.io/badge/network-localhost%20only-success.svg)](#隐私与网络)
 
@@ -27,7 +27,7 @@
 **Qoder Token 状态栏**是一个 Qoder CN 桌面端插件（MCP App），把当前会话的 token 使用情况压缩成一条细状态行：
 
 ```text
-◔ 2 轮 265 步 · 56 tok/s    ▤ 46.3M tok · 缓存命中 99%    ◑ 25%
+◔ 2 轮 265 步 · 56 tok/s · 首字 2.6s    ▤ 46.3M tok · 缓存命中 99%    ◑ 25%
 ```
 
 - **官方插件市场**：[在 Qoder 官方插件市场安装 Token 状态栏](https://qoder.cn/marketplace/plugin?id=f8cfcb0c-9023-4fc5-b432-c9c0583ea684)（点击即可跳转到市场安装/更新）。
@@ -66,8 +66,11 @@
   - macOS / Linux（理论适配）：按系统字体与点/像素坐标原生渲染；字号缩放来自系统/桌面字体或 `QODER_TOKEN_STATUS_FONT_SCALE`，按实测文本宽度自适应条宽、窗口过窄时等比缩小并在变宽后恢复，图标/圆环/间距/气泡同步缩放；Linux 基于 X11 像素探测、macOS 基于 `CGWindowListCreateImage`（需屏幕录制权限）做与 Windows 相同的页脚行校准：纵向基线连续两次一致才应用，横向在页脚左右内容簇之间的空隙居中；均可由环境变量固定垂直基线，macOS 未授权时退回固定基线与窗口居中。
 - **即时悬停说明**
   - 鼠标碰到任一分段立即在该分段正上方弹出气泡说明（英文/中文随机，随界面语言切换），不遮挡状态条本身；移出即隐藏。三端叠加条均实现（macOS / Linux 为理论适配）。
+- **首字延迟（TTFT）**
+  - 状态栏第 1 段追加「首字 X」（英文 `TTFT X`），表示最近一轮从用户提问到首个模型输出的本地估算耗时（<1 秒显示整数 ms，≥1 秒显示一位小数秒，无记录显示 `—`）。
+  - 三端叠加条第 1 段悬停气泡采用精简单行文案：有样本时显示「本会话的轮/步/输出速度与首字延迟（本地估算）；最近 X · 平均 Y（N 轮）」，无样本时显示「本会话的轮/步/输出速度与首字延迟（本地估算）；暂无首字记录」（英文对应 `Session turns/steps/speed & TTFT (local estimate); latest X · avg Y (N turns)` / `…; no TTFT samples yet`）；页面内联卡片标题保留详细说明（浏览器原生 `title` 自动换行）。三端叠加条、页面内联卡片与侧栏会话列表同步显示。
 - **本地项目会话总览（侧栏独立视图）**
-  - 列出本机已打开项目的会话数据：所属项目、会话标题、最近活跃时间（本地系统时区，含日期）、轮数与步数、tok/s、累计 token、缓存命中率与上下文占用；当前会话在列表中高亮标记，按项目分组居中展示。
+  - 列出本机已打开项目的会话数据：所属项目、会话标题、最近活跃时间（本地系统时区，含日期）、轮数与步数、tok/s、首字延迟（TTFT）、累计 token、缓存命中率与上下文占用；当前会话在列表中高亮标记，按项目分组居中展示。
   - 每个会话行的上下文占用百分比右侧显示当前实际工作模型名称与思考强度（以 Qoder 显示为准）；若任务过程中切换过模型，以最新模型为准并附带「任务过程中曾切换过模型」提示；项目级汇总卡片不显示模型信息。
   - 点击任意项目标题可展开该项目的独立汇总卡片：Token 合计（附总缓存与命中率）、输入 Token（附输入缓存）、输出 Token、请求总次数/总步数、上下文压缩次数，以及平均 / 最大 / 最小 tok/s；每个项目只统计自身的本地会话。
   - 点击任意会话卡片可在其下方展开该会话自己的同类汇总卡片，互不混淆。
@@ -94,6 +97,7 @@
 | `2 轮` | 会话中的真实用户提问次数（不含工具结果与系统注入消息） | 会话转录本地解析 |
 | `265 步` | 模型请求次数（按响应链统计） | 会话转录本地解析 |
 | `56 tok/s` | 输出速度：输出 token 本地估算 ÷ 各步响应耗时 | 本地估算 |
+| `首字 2.6s` | 首字延迟（TTFT）：最近一轮从用户提问到首个模型输出的耗时；新轮尚未产出首字时沿用最近一次记录，无记录显示 `—`；悬停第 1 段气泡显示最近一轮与平均（样本轮数） | 本地估算：转录中该轮提问时间戳到首个 assistant 条目时间戳（thinking / text / tool_use 均算，忽略 tool_result 用户消息） |
 | `46.3M tok` | 累计消耗 token | **已完成轮次**取应用数据库 `turn_total_tokens` 真实值；**进行中轮次**为本地估算，并按真实上下文占比校准 |
 | `缓存命中 99%` | 缓存命中率 | 本地估算（上一轮上下文 ÷ 累计输入）；转录含真实 `usage` 时使用 `cache_read_input_tokens` |
 | `◑ 25%` | 上下文窗口占用 | 优先取应用数据库实时快照 `chat_session_context_usage`，缺失时用本地上下文估算 ÷ 上下文窗口；≥80% 变琥珀色，≥95% 变红色 |
@@ -118,7 +122,7 @@
 
 ### 方式二：直接导入安装包
 
-1. 下载 [`dist/qoder-token-status-0.6.7.zip`](dist/qoder-token-status-0.6.7.zip)。
+1. 下载 [`dist/qoder-token-status-0.6.8.zip`](dist/qoder-token-status-0.6.8.zip)。
 2. 在 Qoder CN 的扩展 / 插件管理中以**本地插件 ZIP** 导入并启用（或通过 Qoder 设置中的本地插件安装能力导入）。
 3. 重启 Qoder 或在 Extensions 视图重载插件，主界面底部状态条会自动出现（macOS / Linux 为理论适配，若未出现可查看日志，必要时设置 `QODER_TOKEN_STATUS_NO_OVERLAY=1` 仅使用内联卡片与侧栏视图）。
 
@@ -140,7 +144,7 @@ Compress-Archive -Path .qoder-plugin, .mcp.json, package.json, README.md, LICENS
 
 ### 方式四：手动安装（无安装工具时）
 
-1. 把插件文件复制到 `<QODER_CONFIG_DIR>/plugins/cache/local/qoder-token-status/0.6.7/`。
+1. 把插件文件复制到 `<QODER_CONFIG_DIR>/plugins/cache/local/qoder-token-status/0.6.8/`。
    其中 `<QODER_CONFIG_DIR>` 在 Qoder CN 下默认为 `~/.qoder-cn`（Windows 为 `%USERPROFILE%\.qoder-cn`，macOS / Linux 为 `~/.qoder-cn`）。
 2. 在 `<QODER_CONFIG_DIR>/plugins/installed_plugins_v2.json` 的 `plugins` 对象中登记（保留已有条目）：
 
@@ -149,8 +153,8 @@ Compress-Archive -Path .qoder-plugin, .mcp.json, package.json, README.md, LICENS
   "qoder-token-status@local": [
     {
       "scope": "user",
-      "installPath": "C:\\Users\\<你>\\.qoder-cn\\plugins\\cache\\local\\qoder-token-status\\0.6.0",
-      "version": "0.6.7",
+      "installPath": "C:\\Users\\<你>\\.qoder-cn\\plugins\\cache\\local\\qoder-token-status\\0.6.8",
+      "version": "0.6.8",
       "installedAt": "2026-01-01T00:00:00.000Z",
       "appRowId": "local:plugin:qoder-token-status",
       "displayName": "Token 状态栏"
@@ -159,7 +163,7 @@ Compress-Archive -Path .qoder-plugin, .mcp.json, package.json, README.md, LICENS
 }
 ```
 
-   macOS / Linux 下 `installPath` 使用实际绝对路径，例如 `/Users/<你>/.qoder-cn/plugins/cache/local/qoder-token-status/0.6.7` 或 `/home/<你>/.qoder-cn/plugins/cache/local/qoder-token-status/0.6.7`。
+   macOS / Linux 下 `installPath` 使用实际绝对路径，例如 `/Users/<你>/.qoder-cn/plugins/cache/local/qoder-token-status/0.6.8` 或 `/home/<你>/.qoder-cn/plugins/cache/local/qoder-token-status/0.6.8`。
 
 3. 在 `<QODER_CONFIG_DIR>/settings.json` 的 `enabledPlugins` 中加入 `"qoder-token-status@local": true`。
 4. 重启 Qoder 或在 Extensions 视图重载插件。
@@ -254,7 +258,7 @@ dist/                       可直接导入的插件 ZIP（随版本提供）
 - **Wayland**：Linux 叠加条仅支持 X11；Wayland 不支持全局窗口定位与输入穿透，检测到 Wayland 会话时自动跳过叠加条（不会阻塞输入），`/token-status` 内联卡片与侧栏视图照常工作。
 - **Windows 叠加条按标题匹配当前会话**：同名会话取最近更新的一个；仅在页头标题匹配到本地会话时显示，初始主界面（无对话）、设置等非会话页面以及未匹配到会话时自动隐藏（数据接口仍回退到最近活跃会话）。macOS / Linux 没有同等的页头标题检测能力：叠加条在 Qoder 为前台应用且主窗口可见时显示，标题仅用于尽量匹配当前会话，匹配不到时显示最近活跃会话，因此设置页等非会话页面可能仍会显示叠加条。
 - **macOS / Linux 自适应边界**：macOS 叠加条按系统字体/环境变量/窗口宽度自适应缩放，持有屏幕录制权限时按像素页脚校准（纵向基线 + 横向空隙锚定），未授权时回退固定基线 32.5pt 与窗口居中；Linux 叠加条具备 X11 像素页脚校准（纵向基线 + 横向空隙锚定）与 GTK 字体缩放（Wayland/无 X11 抓取能力时自动回退固定基线 32.5 与窗口居中），但 macOS / Linux 均未在真机验证，仅通过语法解析与同一组合成条带的三端算法一致性测试。macOS / Linux 的叠加条在 Qoder 失去前台时隐藏，切回后立即恢复并刷新。
-- `tok/s`、`缓存命中率` 与 **进行中轮次** 的 token 为本地估算；完成一轮后以应用数据库记录的真实值为准。
+- `tok/s`、`首字延迟`、`缓存命中率` 与 **进行中轮次** 的 token 为本地估算；完成一轮后以应用数据库记录的真实值为准。
 - 上下文占用优先显示应用数据库的实时快照，其刷新时机由 Qoder 决定，可能与右侧原生进度条存在短暂差异。
 - 依赖 Qoder CN 0.6.x 的本机转录与数据库结构（已在 0.6.11 验证）；若未来版本调整结构，解析层会在缺字段/缺表时降级为仅转录估算或显示占位符，不会崩溃。
 - 叠加条由插件服务以 `-ExecutionPolicy Bypass` 拉起单个 PowerShell 7 进程（仅支持 PowerShell 7 稳定版，不再支持 Windows PowerShell 5.1；不修改系统执行策略）。macOS / Linux 不修改任何系统设置，也不申请额外系统权限。
@@ -267,7 +271,8 @@ dist/                       可直接导入的插件 ZIP（随版本提供）
 ```bash
 npm run check   # 语法检查：server（含 adapters.mjs / refresh-policy.mjs）/ app / smoke，以及 overlay/overlay.macos.js (node --check)
 npm run smoke   # 冒烟测试：MCP 协议、工具参数、图标 data URL、页面握手与轮询（60 秒、未变化不重建 DOM）、
-                # /stats 回环端点与 activityAtMs、overlay.ps1 语法检查（Windows，仅 PowerShell 7）、
+                # /stats 回环端点与 activityAtMs、TTFT 解析边界与聚合/显示占位（三端接线检查）、
+                # overlay.ps1 语法检查（Windows，仅 PowerShell 7）、
                 # 运行时适配器（最新稳定版策略、拒绝 PowerShell 5.1/预览版/旧版 Python 与 GTK/GTK 4 提示/
                 # Wayland 跳过、前向兼容未来版本、注册更高优先级适配器的未来版本扩展接口）、
                 # 刷新策略（叠加条 3 秒实时 / 静默 30 秒停刷 / 15 秒探活 / 任务切换一次拉取）、
