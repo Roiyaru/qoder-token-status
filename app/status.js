@@ -760,7 +760,7 @@ if (window.parent === window) {
 } else {
   request("ui/initialize", {
     protocolVersion: "2026-01-26",
-    appInfo: { name: "qoder-token-status", version: "0.6.9" },
+    appInfo: { name: "qoder-token-status", version: "0.7.0" },
     appCapabilities: { availableDisplayModes: ["inline", "fullscreen"] },
   })
     .then((result) => {

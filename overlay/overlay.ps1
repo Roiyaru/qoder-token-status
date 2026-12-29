@@ -64,7 +64,7 @@ function T([string]$zh, [string]$en) {
 # 新实例等待接手单实例互斥量。旧实例若仍连着同端口的新服务不会因请求失败退出，
 # 改为版本握手：/stats 返回 serverVersion，与脚本版本不一致的旧实例自行退出。
 # 等待窗口放宽到约 20 秒，覆盖旧实例静默探活（15 秒）才发现版本差异的情况。
-$script:ScriptVersion = "0.6.9"
+$script:ScriptVersion = "0.7.0"
 $mutex = New-Object System.Threading.Mutex($false, "Local\QoderTokenStatusOverlay_v1")
 $acquired = $false
 for ($i = 0; $i -lt 80 -and -not $acquired; $i++) {
