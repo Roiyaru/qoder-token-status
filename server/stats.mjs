@@ -957,8 +957,12 @@ export async function getSessionStats(requestedSessionId) {
             session = db.prepare("select title, model, updated_at from chat_sessions where session_id = ?").get(sessionId);
           }
         }
+        if (!deleted && session) {
+          const teamOfSession = parseTeamContext(session.extra_json);
+          if (teamOfSession && isTeamLeaderRemoved(db, teamOfSession)) deleted = true;
+        }
         if (deleted) {
-          // 会话已被用户移除：清掉快照与转录缓存，按无会话返回，叠加条与内联卡片随之隐藏。
+          // 会话（或其团队主会话）已被用户移除：清掉快照与转录缓存，按无会话返回，叠加条与内联卡片随之隐藏。
           sessionStatsCache.delete(sessionId);
           if (found?.file) transcriptCache.delete(found.file);
           return { ...buildSessionStats(null, emptyParse(), emptyAppDb()), cached: false, language, activityAtMs: 0, lastActivityAt: null };
@@ -1175,6 +1179,58 @@ function resolveModelInfo({ dbModel, transcriptModel, history, transcriptEffort,
   return { modelDisplay: display || null, reasoningEffort: effort || null, modelSwitched: switched };
 }
 
+// Qoder 移除团队协作会话时只软删主会话（leader），成员会话行仍保留 deleted_at=null；
+// 主会话被移除后同团队其余会话在程序中也不再显示，按团队维度连带视为已移除。
+function collectRemovedSessions(db) {
+  const removed = new Set();
+  let rows;
+  let deletedOnlyQuery = false;
+  try {
+    rows = db.prepare("select session_id, deleted_at, extra_json from chat_sessions").all();
+  } catch {
+    try {
+      rows = db.prepare("select session_id, deleted_at from chat_sessions").all();
+    } catch {
+      rows = db.prepare("select session_id from chat_sessions where deleted_at is not null").all();
+      deletedOnlyQuery = true;
+    }
+  }
+  const teams = [];
+  for (const row of rows || []) {
+    if (!row || typeof row.session_id !== "string") continue;
+    const isDeleted = deletedOnlyQuery || toEpochMs(row.deleted_at) > 0;
+    if (isDeleted) removed.add(row.session_id);
+    const team = typeof row.extra_json === "string" && row.extra_json ? parseTeamContext(row.extra_json) : null;
+    if (team) teams.push({ sessionId: row.session_id, teamId: team.teamId, role: team.teamRole, deleted: isDeleted });
+  }
+  const removedTeams = new Set();
+  for (const item of teams) {
+    if (item.deleted && item.role === "leader") removedTeams.add(item.teamId);
+  }
+  if (removedTeams.size) {
+    for (const item of teams) {
+      if (!item.deleted && item.role !== "leader" && removedTeams.has(item.teamId)) removed.add(item.sessionId);
+    }
+  }
+  return removed;
+}
+
+function isTeamLeaderRemoved(db, team) {
+  if (!team || !team.teamId || team.teamRole === "leader") return false;
+  try {
+    const rows = db
+      .prepare("select extra_json from chat_sessions where deleted_at is not null and extra_json like ?")
+      .all(`%${team.teamId}%`);
+    for (const row of rows) {
+      const parsed = parseTeamContext(row && row.extra_json);
+      if (parsed && parsed.teamId === team.teamId && parsed.teamRole === "leader") return true;
+    }
+  } catch {
+    // 旧版数据库缺少 deleted_at 或 extra_json 列
+  }
+  return false;
+}
+
 export async function listProjectSessions(options = {}) {
   const rawLimit = Number(options.limit);
   const limit = Number.isFinite(rawLimit) ? Math.min(200, Math.max(1, Math.round(rawLimit))) : 20;
@@ -1196,15 +1252,13 @@ export async function listProjectSessions(options = {}) {
     let appearance = "dark";
     const rows = [];
     const seen = new Set();
-    const deletedIds = new Set();
+    let deletedIds = new Set();
     if (db) {
       // 已移除会话集合独立于主查询：即使会话行读取失败触发回退，也不能把已删会话重新列出。
       try {
-        for (const row of db.prepare("select session_id from chat_sessions where deleted_at is not null").all()) {
-          if (row && typeof row.session_id === "string") deletedIds.add(row.session_id);
-        }
+        deletedIds = collectRemovedSessions(db);
       } catch {
-        // 旧版数据库没有 deleted_at 列
+        deletedIds = new Set();
       }
       for (const id of deletedIds) {
         snapshotCache.delete(id);
@@ -1229,7 +1283,7 @@ export async function listProjectSessions(options = {}) {
             .all();
         }
         for (const row of dbRows) {
-          if (!row || typeof row.session_id !== "string" || seen.has(row.session_id)) continue;
+          if (!row || typeof row.session_id !== "string" || seen.has(row.session_id) || deletedIds.has(row.session_id)) continue;
           const fileItem = fileById.get(row.session_id);
           if (!fileItem) continue;
           const cwd = typeof row.cwd === "string" ? row.cwd : null;
@@ -1247,7 +1301,13 @@ export async function listProjectSessions(options = {}) {
           });
           if (rows.length >= limit) break;
         }
-        if (!targetProjectKey && currentSessionId && !seen.has(currentSessionId) && fileById.has(currentSessionId)) {
+        if (
+          !targetProjectKey &&
+          currentSessionId &&
+          !seen.has(currentSessionId) &&
+          !deletedIds.has(currentSessionId) &&
+          fileById.has(currentSessionId)
+        ) {
           let cur;
           try {
             cur = db

@@ -11,7 +11,7 @@
 [![Install on Qoder Marketplace](https://img.shields.io/badge/Qoder%20Marketplace-Install%20Plugin-2ea44f?style=for-the-badge)](https://qoder.cn/marketplace/plugin?id=f8cfcb0c-9023-4fc5-b432-c9c0583ea684)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-0.7.0-blue.svg)](dist/qoder-token-status-0.7.0.zip)
+[![Version](https://img.shields.io/badge/version-0.7.1-blue.svg)](dist/qoder-token-status-0.7.1.zip)
 [![Platform](https://img.shields.io/badge/Qoder%20CN-Desktop%20%C2%B7%20Windows%20%C2%B7%20macOS%20%C2%B7%20Linux-lightgrey.svg)](#compatibility-and-limitations)
 [![Local only](https://img.shields.io/badge/network-localhost%20only-success.svg)](#privacy-and-network)
 
@@ -124,7 +124,7 @@
 
 ### Option 2: Import the release ZIP
 
-1. Download [`dist/qoder-token-status-0.7.0.zip`](dist/qoder-token-status-0.7.0.zip).
+1. Download [`dist/qoder-token-status-0.7.1.zip`](dist/qoder-token-status-0.7.1.zip).
 2. In Qoder CN, import it as a **local plugin ZIP** in Extensions / plugin management and enable it.
 3. Reload plugins in the Extensions view (or restart Qoder). The bottom status bar appears automatically (macOS / Linux are theoretical ports; if it does not appear, check the overlay log or set `QODER_TOKEN_STATUS_NO_OVERLAY=1` to use only the inline card and sidebar views).
 
@@ -146,7 +146,7 @@ Import the resulting ZIP as in Option 2.
 
 ### Option 4: Manual installation
 
-1. Copy the plugin files to `<QODER_CONFIG_DIR>/plugins/cache/local/qoder-token-status/0.7.0/`.
+1. Copy the plugin files to `<QODER_CONFIG_DIR>/plugins/cache/local/qoder-token-status/0.7.1/`.
    For Qoder CN, `<QODER_CONFIG_DIR>` defaults to `~/.qoder-cn` (`%USERPROFILE%\.qoder-cn` on Windows, `~/.qoder-cn` on macOS / Linux).
 2. Register it in `<QODER_CONFIG_DIR>/plugins/installed_plugins_v2.json` under `plugins` (keep existing entries):
 
@@ -155,8 +155,8 @@ Import the resulting ZIP as in Option 2.
   "qoder-token-status@local": [
     {
       "scope": "user",
-      "installPath": "C:\\Users\\<you>\\.qoder-cn\\plugins\\cache\\local\\qoder-token-status\\0.7.0",
-      "version": "0.7.0",
+      "installPath": "C:\\Users\\<you>\\.qoder-cn\\plugins\\cache\\local\\qoder-token-status\\0.7.1",
+      "version": "0.7.1",
       "installedAt": "2026-01-01T00:00:00.000Z",
       "appRowId": "local:plugin:qoder-token-status",
       "displayName": "Token 状态栏"
@@ -165,7 +165,7 @@ Import the resulting ZIP as in Option 2.
 }
 ```
 
-   On macOS / Linux use the actual absolute `installPath`, e.g. `/Users/<you>/.qoder-cn/plugins/cache/local/qoder-token-status/0.7.0` or `/home/<you>/.qoder-cn/plugins/cache/local/qoder-token-status/0.7.0`.
+   On macOS / Linux use the actual absolute `installPath`, e.g. `/Users/<you>/.qoder-cn/plugins/cache/local/qoder-token-status/0.7.1` or `/home/<you>/.qoder-cn/plugins/cache/local/qoder-token-status/0.7.1`.
 
 3. Add `"qoder-token-status@local": true` under `enabledPlugins` in `<QODER_CONFIG_DIR>/settings.json`.
 4. Reload plugins in the Extensions view or restart Qoder.
@@ -231,7 +231,7 @@ dist/                       Importable plugin ZIP for the current release
 ### Key implementation notes
 
 - **MCP Apps**: the server speaks line-delimited JSON-RPC over stdio and serves tools plus `ui://qoder-token-status/*` resources. Entrypoint tools declare an embedded Base64 PNG via `icons`. The page uses the host's `postMessage` bridge to call the app-only `token_status_snapshot` (current session) and `token_status_sessions` (local project session list) tools.
-- **Project session list and idle cache**: `token_status_sessions` reads recently updated non-deleted local sessions from the app database, joins local transcript files, groups them by project, and fingerprints each session by transcript size/mtime, update time, title, path and display-safe team metadata (parsed from `chat_sessions.extra_json.discussionTeamContext`; the full `extra_json` is never used as the key). Unchanged (especially idle) sessions reuse the last computed snapshot without re-parsing the transcript or re-querying the database. The current session and sessions updated within 10 minutes are marked active.
+- **Project session list and idle cache**: `token_status_sessions` reads recently updated non-deleted local sessions from the app database, joins local transcript files, groups them by project, and fingerprints each session by transcript size/mtime, update time, title, path and display-safe team metadata (parsed from `chat_sessions.extra_json.discussionTeamContext`; the full `extra_json` is never used as the key). Unchanged (especially idle) sessions reuse the last computed snapshot without re-parsing the transcript or re-querying the database. The current session and sessions updated within 10 minutes are marked active. Sessions removed in Qoder (`chat_sessions.deleted_at` non-null) are dropped from the list, single-session stats and in-memory caches (snapshots/transcripts); when a team collaboration session is removed by soft-deleting only its leader, sibling member sessions of the same team are treated as removed too, and the transcript-file fallback used when the database is unavailable skips removed sessions as well.
 - **Latest-stable dependencies and future-version adaptation interface**: `server/adapters.mjs` keeps a per-platform, priority-ordered runtime adapter registry. Each adapter declares `id / platform / priority / runtime / baseline / detect(ctx) / buildLaunch(ctx, detection)`. `detect(ctx)` probes the runtime at startup (PowerShell via `pwsh -NoProfile -NonInteractive -Command $PSVersionTable.PSVersion`, macOS via `sw_vers -productVersion`, Linux via a `python3` probe script reporting Python / PyGObject / GTK / cairo versions), accepts stable versions only and enforces minimum baselines (PowerShell 7, macOS 12, Python 3.10, GTK 3.24, Node baseline 22). **Forward compatibility**: newer stable versions above the baseline (e.g. PowerShell 8, macOS 26, Python 3.16, GTK 3.26) are accepted automatically and logged as `forward-compatible`; previews and non-stable builds are always rejected. **Future extension**: when a future runtime needs different flags or APIs (for example GTK 4 or native Wayland), call `registerOverlayAdapter({ id, platform, priority, runtime, detect, buildLaunch })` with a higher priority and it takes over automatically — no launcher or call-site changes are needed; if `detect` fails, lower-priority adapters for the same platform are tried next.
 - **Cross-platform overlay launch**: `server/overlay.mjs` spawns the process selected by the adapter: Windows uses PowerShell 7 only (`pwsh`, launched with `-ExecutionPolicy Bypass` without changing the system policy; skipped with a log entry when PowerShell 7 is absent); macOS runs `/usr/bin/osascript -l JavaScript overlay/overlay.macos.js <port> <logPath>` (separate process group; a new instance waits on a single-instance lock until the old one exits); Linux runs `python3 overlay/overlay.linux.py --port <port> --log <logPath>` (single-instance file lock). Each overlay exits by itself after 3 consecutive failed reads from the loopback endpoint or after the Qoder window has been gone for about 15 seconds.
 - **Adaptive calibration and scaling**:

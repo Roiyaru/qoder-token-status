@@ -11,7 +11,7 @@
 [![安装插件 · Qoder 官方插件市场](https://img.shields.io/badge/Qoder%20Marketplace-Install%20Plugin-2ea44f?style=for-the-badge)](https://qoder.cn/marketplace/plugin?id=f8cfcb0c-9023-4fc5-b432-c9c0583ea684)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-0.7.0-blue.svg)](dist/qoder-token-status-0.7.0.zip)
+[![Version](https://img.shields.io/badge/version-0.7.1-blue.svg)](dist/qoder-token-status-0.7.1.zip)
 [![Platform](https://img.shields.io/badge/Qoder%20CN-Desktop%20%C2%B7%20Windows%20%C2%B7%20macOS%20%C2%B7%20Linux-lightgrey.svg)](#兼容性与已知限制)
 [![Local only](https://img.shields.io/badge/network-localhost%20only-success.svg)](#隐私与网络)
 
@@ -124,7 +124,7 @@
 
 ### 方式二：直接导入安装包
 
-1. 下载 [`dist/qoder-token-status-0.7.0.zip`](dist/qoder-token-status-0.7.0.zip)。
+1. 下载 [`dist/qoder-token-status-0.7.1.zip`](dist/qoder-token-status-0.7.1.zip)。
 2. 在 Qoder CN 的扩展 / 插件管理中以**本地插件 ZIP** 导入并启用（或通过 Qoder 设置中的本地插件安装能力导入）。
 3. 重启 Qoder 或在 Extensions 视图重载插件，主界面底部状态条会自动出现（macOS / Linux 为理论适配，若未出现可查看日志，必要时设置 `QODER_TOKEN_STATUS_NO_OVERLAY=1` 仅使用内联卡片与侧栏视图）。
 
@@ -146,7 +146,7 @@ Compress-Archive -Path .qoder-plugin, .mcp.json, package.json, README.md, LICENS
 
 ### 方式四：手动安装（无安装工具时）
 
-1. 把插件文件复制到 `<QODER_CONFIG_DIR>/plugins/cache/local/qoder-token-status/0.7.0/`。
+1. 把插件文件复制到 `<QODER_CONFIG_DIR>/plugins/cache/local/qoder-token-status/0.7.1/`。
    其中 `<QODER_CONFIG_DIR>` 在 Qoder CN 下默认为 `~/.qoder-cn`（Windows 为 `%USERPROFILE%\.qoder-cn`，macOS / Linux 为 `~/.qoder-cn`）。
 2. 在 `<QODER_CONFIG_DIR>/plugins/installed_plugins_v2.json` 的 `plugins` 对象中登记（保留已有条目）：
 
@@ -155,8 +155,8 @@ Compress-Archive -Path .qoder-plugin, .mcp.json, package.json, README.md, LICENS
   "qoder-token-status@local": [
     {
       "scope": "user",
-      "installPath": "C:\\Users\\<你>\\.qoder-cn\\plugins\\cache\\local\\qoder-token-status\\0.7.0",
-      "version": "0.7.0",
+      "installPath": "C:\\Users\\<你>\\.qoder-cn\\plugins\\cache\\local\\qoder-token-status\\0.7.1",
+      "version": "0.7.1",
       "installedAt": "2026-01-01T00:00:00.000Z",
       "appRowId": "local:plugin:qoder-token-status",
       "displayName": "Token 状态栏"
@@ -165,7 +165,7 @@ Compress-Archive -Path .qoder-plugin, .mcp.json, package.json, README.md, LICENS
 }
 ```
 
-   macOS / Linux 下 `installPath` 使用实际绝对路径，例如 `/Users/<你>/.qoder-cn/plugins/cache/local/qoder-token-status/0.7.0` 或 `/home/<你>/.qoder-cn/plugins/cache/local/qoder-token-status/0.7.0`。
+   macOS / Linux 下 `installPath` 使用实际绝对路径，例如 `/Users/<你>/.qoder-cn/plugins/cache/local/qoder-token-status/0.7.1` 或 `/home/<你>/.qoder-cn/plugins/cache/local/qoder-token-status/0.7.1`。
 
 3. 在 `<QODER_CONFIG_DIR>/settings.json` 的 `enabledPlugins` 中加入 `"qoder-token-status@local": true`。
 4. 重启 Qoder 或在 Extensions 视图重载插件。
@@ -231,7 +231,7 @@ dist/                       可直接导入的插件 ZIP（随版本提供）
 ### 关键实现说明
 
 - **MCP Apps 协议**：服务端以 stdio 行分隔 JSON-RPC 提供工具与 `ui://qoder-token-status/*` 资源；入口工具通过 `icons` 字段提供 Base64 PNG 图标；页面通过宿主 `postMessage` 桥接调用仅对 App 可见的 `token_status_snapshot`（当前会话）与 `token_status_sessions`（本地项目会话列表）工具。
-- **项目会话列表与静止缓存**：`token_status_sessions` 从应用数据库读取最近未删除的本地会话，关联本机转录文件后按项目分组输出；每个会话记录 `转录大小/修改时间 + 更新时间 + 标题/路径 + 团队展示元数据` 指纹（团队字段安全解析自 `chat_sessions.extra_json.discussionTeamContext`，不把完整 `extra_json` 放入 key），未变化（尤其已静止）的会话直接复用上次计算快照，不重复解析转录或查询数据库。当前会话或 10 分钟内有更新的会话标记为活跃。用户在 Qoder 中移除的会话（`chat_sessions.deleted_at` 非空）会同步从列表、单会话统计与内存缓存（快照/转录）中剔除；数据库不可用或列表为空时的转录文件回退同样跳过已移除会话。
+- **项目会话列表与静止缓存**：`token_status_sessions` 从应用数据库读取最近未删除的本地会话，关联本机转录文件后按项目分组输出；每个会话记录 `转录大小/修改时间 + 更新时间 + 标题/路径 + 团队展示元数据` 指纹（团队字段安全解析自 `chat_sessions.extra_json.discussionTeamContext`，不把完整 `extra_json` 放入 key），未变化（尤其已静止）的会话直接复用上次计算快照，不重复解析转录或查询数据库。当前会话或 10 分钟内有更新的会话标记为活跃。用户在 Qoder 中移除的会话（`chat_sessions.deleted_at` 非空）会同步从列表、单会话统计与内存缓存（快照/转录）中剔除；团队协作会话仅软删主会话（leader）时，同团队其余成员会话按团队维度连带视为已移除；数据库不可用或列表为空时的转录文件回退同样跳过已移除会话。
 - **最新稳定版依赖与未来版本自动适配接口**：`server/adapters.mjs` 维护按平台与优先级排序的运行时适配器注册表。每个适配器声明 `id / platform / priority / runtime / baseline / detect(ctx) / buildLaunch(ctx, detection)`；`detect(ctx)` 在启动时探测运行时版本（PowerShell 通过 `pwsh -NoProfile -NonInteractive -Command $PSVersionTable.PSVersion`、macOS 通过 `sw_vers -productVersion`、Linux 通过 `python3` 探测脚本读取 Python / PyGObject / GTK / cairo 版本），仅接受稳定版本并校验最低基线（PowerShell 7、macOS 12、Python 3.10、GTK 3.24，Node 基线 22）。**前向兼容**：高于基线的更新稳定版本（如 PowerShell 8、macOS 26、Python 3.16、GTK 3.26）自动接受并在日志中标记 `forward-compatible`；预览版非稳定版本一律拒绝。**未来扩展**：当未来运行时需要不同参数或 API（例如 GTK 4、原生 Wayland 协议），只需调用 `registerOverlayAdapter({ id, platform, priority, runtime, detect, buildLaunch })` 注册更高优先级的适配器即可自动接管，启动器与调用方无需修改；`detect` 失败时依次尝试同平台更低优先级的适配器。
 - **跨平台叠加条启动**：`server/overlay.mjs` 调用适配器解析结果拉起进程：Windows 仅使用 PowerShell 7（`pwsh`，通过 `-ExecutionPolicy Bypass` 拉起，不修改系统策略；无 PowerShell 7 时跳过并写日志）；macOS 使用 `/usr/bin/osascript -l JavaScript overlay/overlay.macos.js <port> <logPath>`（独立进程组，旧实例退出前新实例等待单实例锁）；Linux 使用 `python3 overlay/overlay.linux.py --port <port> --log <logPath>`（单实例文件锁）。各平台叠加条在回环端点连续 3 次不可达或 Qoder 窗口消失约 15 秒后自行退出。
 - **自适应校准与缩放**：
