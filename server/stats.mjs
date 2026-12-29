@@ -942,12 +942,26 @@ export async function getSessionStats(requestedSessionId) {
       appearance = readAppearance(db) || "dark";
       try {
         let session;
+        let deleted = false;
         try {
           session = db
-            .prepare("select title, model, updated_at, extra_json from chat_sessions where session_id = ?")
+            .prepare("select title, model, updated_at, extra_json, deleted_at from chat_sessions where session_id = ?")
             .get(sessionId);
+          deleted = Boolean(session && toEpochMs(session.deleted_at) > 0);
         } catch {
-          session = db.prepare("select title, model, updated_at from chat_sessions where session_id = ?").get(sessionId);
+          try {
+            session = db
+              .prepare("select title, model, updated_at, extra_json from chat_sessions where session_id = ?")
+              .get(sessionId);
+          } catch {
+            session = db.prepare("select title, model, updated_at from chat_sessions where session_id = ?").get(sessionId);
+          }
+        }
+        if (deleted) {
+          // 会话已被用户移除：清掉快照与转录缓存，按无会话返回，叠加条与内联卡片随之隐藏。
+          sessionStatsCache.delete(sessionId);
+          if (found?.file) transcriptCache.delete(found.file);
+          return { ...buildSessionStats(null, emptyParse(), emptyAppDb()), cached: false, language, activityAtMs: 0, lastActivityAt: null };
         }
         const usage = db.prepare("select snapshot_json from chat_session_context_usage where session_id = ?").get(sessionId);
         const snapshotJson = usage && typeof usage.snapshot_json === "string" ? usage.snapshot_json : "";
@@ -1182,7 +1196,22 @@ export async function listProjectSessions(options = {}) {
     let appearance = "dark";
     const rows = [];
     const seen = new Set();
+    const deletedIds = new Set();
     if (db) {
+      // 已移除会话集合独立于主查询：即使会话行读取失败触发回退，也不能把已删会话重新列出。
+      try {
+        for (const row of db.prepare("select session_id from chat_sessions where deleted_at is not null").all()) {
+          if (row && typeof row.session_id === "string") deletedIds.add(row.session_id);
+        }
+      } catch {
+        // 旧版数据库没有 deleted_at 列
+      }
+      for (const id of deletedIds) {
+        snapshotCache.delete(id);
+        sessionStatsCache.delete(id);
+        const fileItem = fileById.get(id);
+        if (fileItem) transcriptCache.delete(fileItem.file);
+      }
       try {
         appearance = readAppearance(db) || "dark";
         let dbRows;
@@ -1251,6 +1280,7 @@ export async function listProjectSessions(options = {}) {
       // 应用数据库不可用或没有匹配记录时，按本地转录文件修改时间列出项目会话。
       const fallback = [];
       for (const item of fileById.values()) {
+        if (deletedIds.has(item.sessionId)) continue;
         const projectKey = sessionProjectKey(null, item.projectDir);
         if (targetProjectKey && projectKey !== targetProjectKey) continue;
         try {

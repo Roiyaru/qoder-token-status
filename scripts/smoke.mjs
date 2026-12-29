@@ -662,6 +662,17 @@ for (const rel of runtimeFiles) {
       const stats3 = await freshStats.getSessionStats(ids.leader);
       assert.equal(stats3.cached, false, "team metadata change invalidates single-session cache");
       assert.equal(stats3.teamName, "再次变更");
+
+      // 用户在 Qoder 中移除会话后，列表与单会话统计同步剔除，回退路径不得重新列出
+      db.prepare("update chat_sessions set deleted_at = ? where session_id = ?").run(1767225600000, ids.normal);
+      const list4 = await freshStats.listProjectSessions({ limit: 20, currentSessionId: ids.leader, now: 1767225600000 });
+      assert.equal(byId(list4).has(ids.normal), false, "removed session must disappear from plugin list");
+      assert.equal(list4.sessions.length, 2);
+      const removedStats = await freshStats.getSessionStats(ids.normal);
+      assert.equal(removedStats.sessionId, null, "removed session stats must be empty");
+      db.prepare("update chat_sessions set deleted_at = ? where session_id in (?, ?)").run(1767225600000, ids.leader, ids.member);
+      const list5 = await freshStats.listProjectSessions({ limit: 20, now: 1767225600000 });
+      assert.equal(list5.sessions.length, 0, "empty database fallback must not resurrect removed sessions");
     } finally {
       if (prevHome === undefined) delete process.env.QODER_TOKEN_STATUS_HOME;
       else process.env.QODER_TOKEN_STATUS_HOME = prevHome;
@@ -1865,7 +1876,7 @@ try {
   assert.equal(events.size, 0, "window listeners removed on teardown");
 
   console.log(
-    "Passed: MCP tools/resources, argument validation, transcript metrics fixture, TTFT parsing/aggregation boundaries, team collaboration metadata parsing and synthetic App DB cache invalidation, local project session list and idle snapshot cache, project detail aggregate, entrypoints, page handshake, initial render, minute-level polling with unchanged-DOM skip, fullscreen session list with team collaboration grouping/left band/title/escaping and project detail expansion, TTFT display/placeholder in inline and list views, error state, theme/fullscreen handling, teardown cleanup, latest-stable runtime adapters (PowerShell 7 only / macOS 12+ JXA / Linux Python 3.10+ GTK 3.24+ X11), the future-version adapter hook, the 3-second live bar / 30-second idle stop / task-switch refresh policy, the Linux X11 footer-calibration algorithm, and three-platform overlay TTFT wiring.",
+    "Passed: MCP tools/resources, argument validation, transcript metrics fixture, TTFT parsing/aggregation boundaries, team collaboration metadata parsing and synthetic App DB cache invalidation, removed-session list/single-session filtering, local project session list and idle snapshot cache, project detail aggregate, entrypoints, page handshake, initial render, minute-level polling with unchanged-DOM skip, fullscreen session list with team collaboration grouping/left band/title/escaping and project detail expansion, TTFT display/placeholder in inline and list views, error state, theme/fullscreen handling, teardown cleanup, latest-stable runtime adapters (PowerShell 7 only / macOS 12+ JXA / Linux Python 3.10+ GTK 3.24+ X11), the future-version adapter hook, the 3-second live bar / 30-second idle stop / task-switch refresh policy, the Linux X11 footer-calibration algorithm, and three-platform overlay TTFT wiring.",
   );
 } finally {
   for (const item of pending.values()) clearTimeout(item.timer);
